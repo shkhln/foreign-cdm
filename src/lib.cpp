@@ -41,7 +41,7 @@ static uint32_t write_input_buffer(const cdm::InputBuffer_2& source, XAlloc& all
   return allocator.getOffset(reinterpret_cast<uint8_t*>(input_buffer));
 }
 
-class CdmWrapper: public cdm::ContentDecryptionModule_11 {
+class CdmWrapper: public cdm::ContentDecryptionModule_11, private kj::TaskSet::ErrorHandler {
 
   pid_t                              m_worker_pid;
   kj::AsyncIoContext&                m_io;
@@ -51,6 +51,7 @@ class CdmWrapper: public cdm::ContentDecryptionModule_11 {
   cdm::Host_11*                      m_host;
   XAlloc                             m_allocator;
   void*                              m_decrypted_buffers;
+  kj::TaskSet                        m_tasks;
 
 public:
 
@@ -125,7 +126,7 @@ public:
     KJ_DLOG(INFO, "TimerExpired", context);
     auto request = m_cdm.timerExpiredRequest();
     request.setContext(reinterpret_cast<uint64_t>(context));
-    request.send().wait(m_io.waitScope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting TimerExpired");
   }
 
@@ -258,7 +259,7 @@ public:
     request.setResult(result);
     request.setLinkMask(link_mask);
     request.setOutputProtectionMask(output_protection_mask);
-    request.send().wait(m_io.waitScope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting OnQueryOutputProtectionStatus");
   }
 
@@ -267,7 +268,7 @@ public:
     auto request = m_cdm.onStorageIdRequest();
     request.setVersion(version);
     request.setStorageId(kj::arrayPtr(storage_id, storage_id_size));
-    request.send(); //.wait(m_io.waitScope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting OnStorageId");
   }
 
@@ -282,12 +283,18 @@ public:
   CdmWrapper(pid_t worker_pid, kj::AsyncIoContext& io, kj::Own<kj::AsyncCapabilityStream> stream, kj::Own<capnp::TwoPartyClient> client,
     CdmProxy::Client cdm, cdm::Host_11* host, XAlloc allocator, void* decrypted_buffers) :
       m_worker_pid(worker_pid), m_io(io), m_stream(kj::mv(stream)), m_client(kj::mv(client)),
-        m_cdm(kj::mv(cdm)), m_host(host), m_allocator(kj::mv(allocator)), m_decrypted_buffers(decrypted_buffers) {}
+        m_cdm(kj::mv(cdm)), m_host(host), m_allocator(kj::mv(allocator)), m_decrypted_buffers(decrypted_buffers),
+          m_tasks(*this) {}
 
   ~CdmWrapper() noexcept override {
     if (munmap(m_decrypted_buffers, SHMEM_ARENA_SIZE) == -1) {
       KJ_LOG(ERROR, "munmap failed", strerror(errno));
     }
+  }
+
+private:
+  void taskFailed(kj::Exception&& exception) override {
+    KJ_LOG(ERROR, exception);
   }
 };
 
@@ -332,9 +339,10 @@ public:
   FileIOProxyImpl(cdm::FileIO* io) : m_file_io(io) {}
 };
 
-class FileIOClientWrapper: public cdm::FileIOClient {
+class FileIOClientWrapper: public cdm::FileIOClient, private kj::TaskSet::ErrorHandler {
 
   FileIOClientProxy::Client m_client;
+  kj::TaskSet m_tasks;
 
 public:
 
@@ -342,7 +350,7 @@ public:
     KJ_DLOG(INFO, "OnOpenComplete", static_cast<uint32_t>(status));
     auto request = m_client.onOpenCompleteRequest();
     request.setStatus(static_cast<uint32_t>(status));
-    request.send().wait(io.waitScope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting OnOpenComplete");
   }
 
@@ -351,7 +359,7 @@ public:
     auto request = m_client.onReadCompleteRequest();
     request.setStatus(static_cast<uint32_t>(status));
     request.setData(kj::arrayPtr(data, data_size));
-    request.send().wait(io.waitScope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting OnReadComplete");
   }
 
@@ -359,14 +367,19 @@ public:
     KJ_DLOG(INFO, "OnWriteComplete", static_cast<uint32_t>(status));
     auto request = m_client.onWriteCompleteRequest();
     request.setStatus(static_cast<uint32_t>(status));
-    request.send().wait(io.waitScope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting OnWriteComplete");
   }
 
-  FileIOClientWrapper(FileIOClientProxy::Client&& client) : m_client(client) {}
+  FileIOClientWrapper(FileIOClientProxy::Client&& client) : m_client(client), m_tasks(*this) {}
 
   ~FileIOClientWrapper() noexcept {
     KJ_ASSERT(0);
+  }
+
+private:
+  void taskFailed(kj::Exception&& exception) override {
+    KJ_LOG(ERROR, exception);
   }
 };
 
