@@ -418,28 +418,22 @@ public:
   }
 
   kj::Promise<void> onQueryOutputProtectionStatus(OnQueryOutputProtectionStatusContext context) override {
-    return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      KJ_DLOG(INFO, "onQueryOutputProtectionStatus");
-      set_host_context(&scope, &m_allocator);
-      auto result                 = context.getParams().getResult();
-      auto link_mask              = context.getParams().getLinkMask();
-      auto output_protection_mask = context.getParams().getOutputProtectionMask();
-      m_cdm->OnQueryOutputProtectionStatus(static_cast<cdm::QueryResult>(result), link_mask, output_protection_mask);
-      clear_host_context();
-      KJ_DLOG(INFO, "exiting onQueryOutputProtectionStatus");
-    });
+    KJ_DLOG(INFO, "onQueryOutputProtectionStatus");
+    auto result                 = context.getParams().getResult();
+    auto link_mask              = context.getParams().getLinkMask();
+    auto output_protection_mask = context.getParams().getOutputProtectionMask();
+    m_cdm->OnQueryOutputProtectionStatus(static_cast<cdm::QueryResult>(result), link_mask, output_protection_mask);
+    KJ_DLOG(INFO, "exiting onQueryOutputProtectionStatus");
+    return kj::READY_NOW;
   }
 
   kj::Promise<void> onStorageId(OnStorageIdContext context) override {
-    return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      KJ_DLOG(INFO, "onStorageId");
-      //~ set_host_context(&scope, &m_allocator);
-      auto version    = context.getParams().getVersion();
-      auto storage_id = context.getParams().getStorageId();
-      m_cdm->OnStorageId(version, storage_id.begin(), storage_id.size());
-      //~ clear_host_context();
-      KJ_DLOG(INFO, "exiting onStorageId");
-    });
+    KJ_DLOG(INFO, "onStorageId");
+    auto version    = context.getParams().getVersion();
+    auto storage_id = context.getParams().getStorageId();
+    m_cdm->OnStorageId(version, storage_id.begin(), storage_id.size());
+    KJ_DLOG(INFO, "exiting onStorageId");
+    return kj::READY_NOW;
   }
 
   CdmProxyImpl(cdm::ContentDecryptionModule_11* cdm, kj::AutoCloseFd memfd, XAlloc allocator, void* encrypted_buffers) :
@@ -504,37 +498,28 @@ class FileIOClientProxyImpl final: public FileIOClientProxy::Server {
 public:
 
   kj::Promise<void> onOpenComplete(OnOpenCompleteContext context) override {
-    return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      KJ_DLOG(INFO, "onOpenComplete");
-      set_host_context(&scope, nullptr);
-      auto status = context.getParams().getStatus();
-      m_client->OnOpenComplete(static_cast<cdm::FileIOClient::Status>(status));
-      clear_host_context();
-      KJ_DLOG(INFO, "exiting onOpenComplete");
-    });
+    KJ_DLOG(INFO, "onOpenComplete");
+    auto status = context.getParams().getStatus();
+    m_client->OnOpenComplete(static_cast<cdm::FileIOClient::Status>(status));
+    KJ_DLOG(INFO, "exiting onOpenComplete");
+    return kj::READY_NOW;
   }
 
   kj::Promise<void> onReadComplete(OnReadCompleteContext context) override {
-    return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      KJ_DLOG(INFO, "onReadComplete");
-      set_host_context(&scope, nullptr);
-      auto status = context.getParams().getStatus();
-      auto data   = context.getParams().getData();
-      m_client->OnReadComplete(static_cast<cdm::FileIOClient::Status>(status), data.begin(), data.size());
-      clear_host_context();
-      KJ_DLOG(INFO, "exiting onReadComplete");
-    });
+    KJ_DLOG(INFO, "onReadComplete");
+    auto status = context.getParams().getStatus();
+    auto data   = context.getParams().getData();
+    m_client->OnReadComplete(static_cast<cdm::FileIOClient::Status>(status), data.begin(), data.size());
+    KJ_DLOG(INFO, "exiting onReadComplete");
+    return kj::READY_NOW;
   }
 
   kj::Promise<void> onWriteComplete(OnWriteCompleteContext context) override {
-    return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      KJ_DLOG(INFO, "onWriteComplete");
-      set_host_context(&scope, nullptr);
-      auto status = context.getParams().getStatus();
-      m_client->OnWriteComplete(static_cast<cdm::FileIOClient::Status>(status));
-      clear_host_context();
-      KJ_DLOG(INFO, "exiting onWriteComplete");
-    });
+    KJ_DLOG(INFO, "onWriteComplete");
+    auto status = context.getParams().getStatus();
+    m_client->OnWriteComplete(static_cast<cdm::FileIOClient::Status>(status));
+    KJ_DLOG(INFO, "exiting onWriteComplete");
+    return kj::READY_NOW;
   }
 
   FileIOClientProxyImpl(cdm::FileIOClient* client) : m_client(client) {}
