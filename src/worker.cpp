@@ -433,11 +433,11 @@ public:
   kj::Promise<void> onStorageId(OnStorageIdContext context) override {
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
       KJ_DLOG(INFO, "onStorageId");
-      set_host_context(&scope, &m_allocator);
+      //~ set_host_context(&scope, &m_allocator);
       auto version    = context.getParams().getVersion();
       auto storage_id = context.getParams().getStorageId();
       m_cdm->OnStorageId(version, storage_id.begin(), storage_id.size());
-      clear_host_context();
+      //~ clear_host_context();
       KJ_DLOG(INFO, "exiting onStorageId");
     });
   }
@@ -448,9 +448,10 @@ public:
   ~CdmProxyImpl() {}
 };
 
-class FileIOWrapper: public cdm::FileIO {
+class FileIOWrapper: public cdm::FileIO, private kj::TaskSet::ErrorHandler {
 
   FileIOProxy::Client m_file_io;
+  kj::TaskSet m_tasks;
 
 public:
 
@@ -458,14 +459,14 @@ public:
     KJ_DLOG(INFO, "Open", file_name, file_name_size);
     auto request = m_file_io.openRequest();
     request.setFileName(kj::StringPtr(file_name, file_name_size));
-    request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting Open");
   }
 
   void Read() override {
     KJ_DLOG(INFO, "Read");
     auto request = m_file_io.readRequest();
-    request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting Read");
   }
 
@@ -473,21 +474,26 @@ public:
     KJ_DLOG(INFO, "Write", data, data_size);
     auto request = m_file_io.writeRequest();
     request.setData(kj::arrayPtr(data, data_size));
-    request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting Write");
   }
 
   void Close() override {
     KJ_DLOG(INFO, "Close");
     auto request = m_file_io.closeRequest();
-    request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting Close");
   }
 
-  FileIOWrapper(FileIOProxy::Client&& io) : m_file_io(io) {}
+  FileIOWrapper(FileIOProxy::Client&& io) : m_file_io(io), m_tasks(*this) {}
 
   ~FileIOWrapper() noexcept {
     KJ_ASSERT(0);
+  }
+
+private:
+  void taskFailed(kj::Exception&& exception) override {
+    KJ_LOG(ERROR, exception);
   }
 };
 
@@ -534,9 +540,10 @@ public:
   FileIOClientProxyImpl(cdm::FileIOClient* client) : m_client(client) {}
 };
 
-class HostWrapper: public cdm::Host_11 {
+class HostWrapper: public cdm::Host_11, private kj::TaskSet::ErrorHandler {
 
   HostProxy::Client m_host;
+  kj::TaskSet m_tasks;
 
 public:
 
@@ -549,7 +556,7 @@ public:
     auto request = m_host.setTimerRequest();
     request.setDelayMs(delay_ms);
     request.setContext(reinterpret_cast<uint64_t>(context));
-    request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting SetTimer");
   }
 
@@ -564,7 +571,7 @@ public:
     KJ_DLOG(INFO, "OnInitialized", success);
     auto request = m_host.onInitializedRequest();
     request.setSuccess(success);
-    request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting OnInitialized");
   }
 
@@ -573,7 +580,7 @@ public:
     auto request = m_host.onResolveKeyStatusPromiseRequest();
     request.setPromiseId(promise_id);
     request.setKeyStatus(key_status);
-    request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting OnResolveKeyStatusPromise");
   }
 
@@ -582,7 +589,7 @@ public:
     auto request = m_host.onResolveNewSessionPromiseRequest();
     request.setPromiseId(promise_id);
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
-    request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting OnResolveNewSessionPromise");
   }
 
@@ -590,7 +597,7 @@ public:
     KJ_DLOG(INFO, "OnResolvePromise", promise_id);
     auto request = m_host.onResolvePromiseRequest();
     request.setPromiseId(promise_id);
-    request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting OnResolvePromise");
   }
 
@@ -601,7 +608,7 @@ public:
     request.setException(exception);
     request.setSystemCode(system_code);
     request.setErrorMessage(kj::StringPtr(error_message, error_message_size));
-    request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting OnRejectPromise");
   }
 
@@ -611,7 +618,7 @@ public:
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
     request.setMessageType(message_type);
     request.setMessage(kj::StringPtr(message, message_size));
-    request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting OnSessionMessage");
   }
 
@@ -626,7 +633,7 @@ public:
       keys_info_builder[i].setStatus(keys_info[i].status);
       keys_info_builder[i].setSystemCode(keys_info[i].system_code);
     }
-    request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting OnSessionKeysChange");
   }
 
@@ -635,7 +642,7 @@ public:
     auto request = m_host.onExpirationChangeRequest();
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
     request.setNewExpiryTime(new_expiry_time);
-    request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting OnExpirationChange");
   }
 
@@ -643,7 +650,7 @@ public:
     KJ_DLOG(INFO, "OnSessionClosed", session_id, session_id_size);
     auto request = m_host.onSessionClosedRequest();
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
-    request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting OnSessionClosed");
   }
 
@@ -658,7 +665,7 @@ public:
   void QueryOutputProtectionStatus() override {
     KJ_DLOG(INFO, "QueryOutputProtectionStatus");
     auto request = m_host.queryOutputProtectionStatusRequest();
-    request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting QueryOutputProtectionStatus");
   }
 
@@ -680,7 +687,7 @@ public:
     KJ_DLOG(INFO, "RequestStorageId");
     auto request = m_host.requestStorageIdRequest();
     request.setVersion(version);
-    auto response = request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting RequestStorageId");
   }
 
@@ -689,14 +696,19 @@ public:
     auto request = m_host.reportMetricsRequest();
     request.setMetricName(metric_name);
     request.setValue(value);
-    auto response = request.send().wait(*host_ctx.scope);
+    m_tasks.add(request.send().ignoreResult());
     KJ_DLOG(INFO, "exiting ReportMetrics");
   }
 
-  HostWrapper(HostProxy::Client&& host) : m_host(host) {}
+  HostWrapper(HostProxy::Client&& host) : m_host(host), m_tasks(*this) {}
 
   ~HostWrapper() noexcept {
     KJ_ASSERT(0);
+  }
+
+private:
+  void taskFailed(kj::Exception&& exception) override {
+    KJ_LOG(ERROR, exception);
   }
 };
 
