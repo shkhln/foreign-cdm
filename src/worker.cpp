@@ -177,26 +177,8 @@ static cdm::InputBuffer_2* get_input_buffer_and_fix_pointers(uint8_t* shared_mem
   return buffer;
 }
 
-struct HostContext {
-  kj::WaitScope* scope;
-  XAlloc*        arena;
-};
-
-static thread_local struct HostContext host_ctx = HostContext { .scope = nullptr, .arena = nullptr };
-
-static void set_host_context(kj::WaitScope* scope, XAlloc* arena) {
-  KJ_ASSERT(host_ctx.scope == nullptr);
-  KJ_ASSERT(host_ctx.arena == nullptr);
-  host_ctx.scope = scope;
-  host_ctx.arena = arena;
-}
-
-static void clear_host_context() {
-  KJ_ASSERT(host_ctx.scope != nullptr);
-  //~ KJ_ASSERT(host_ctx.arena != nullptr);
-  host_ctx.scope = nullptr;
-  host_ctx.arena = nullptr;
-}
+static thread_local XAlloc*        current_arena = nullptr;
+static thread_local kj::WaitScope* current_scope = nullptr;
 
 class CdmProxyImpl final: public CdmProxy::Server {
 
@@ -214,12 +196,11 @@ public:
   kj::Promise<void> initialize(InitializeContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      set_host_context(&scope, &m_allocator);
+      current_scope = &scope;
       auto allow_distinctive_identifier = context.getParams().getAllowDistinctiveIdentifier();
       auto allow_persistent_state       = context.getParams().getAllowPersistentState();
       auto use_hw_secure_codecs         = context.getParams().getUseHwSecureCodecs();
       m_cdm->Initialize(allow_distinctive_identifier, allow_persistent_state, use_hw_secure_codecs);
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -227,13 +208,12 @@ public:
   kj::Promise<void> getStatusForPolicy(GetStatusForPolicyContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      set_host_context(&scope, &m_allocator);
+      current_scope = &scope;
       auto promise_id = context.getParams().getPromiseId();
       const struct cdm::Policy policy = {
         .min_hdcp_version = static_cast<cdm::HdcpVersion>(context.getParams().getPolicy().getMinHdcpVersion())
       };
       m_cdm->GetStatusForPolicy(promise_id, policy);
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -241,11 +221,10 @@ public:
   kj::Promise<void> setServerCertificate(SetServerCertificateContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      set_host_context(&scope, &m_allocator);
+      current_scope = &scope;
       auto promise_id              = context.getParams().getPromiseId();
       auto server_certificate_data = context.getParams().getServerCertificateData();
       m_cdm->SetServerCertificate(promise_id, server_certificate_data.begin(), server_certificate_data.size());
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -253,13 +232,12 @@ public:
   kj::Promise<void> createSessionAndGenerateRequest(CreateSessionAndGenerateRequestContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      set_host_context(&scope, &m_allocator);
+      current_scope = &scope;
       auto promise_id     = context.getParams().getPromiseId();
       auto session_type   = context.getParams().getSessionType();
       auto init_data_type = context.getParams().getInitDataType();
       auto data           = context.getParams().getInitData();
       m_cdm->CreateSessionAndGenerateRequest(promise_id, static_cast<cdm::SessionType>(session_type), static_cast<cdm::InitDataType>(init_data_type), data.begin(), data.size());
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -267,12 +245,11 @@ public:
   kj::Promise<void> updateSession(UpdateSessionContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      set_host_context(&scope, &m_allocator);
+      current_scope = &scope;
       auto promise_id = context.getParams().getPromiseId();
       auto session_id = context.getParams().getSessionId();
       auto response   = context.getParams().getResponse();
       m_cdm->UpdateSession(promise_id, session_id.begin(), session_id.size(), response.begin(), response.size());
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -280,11 +257,10 @@ public:
   kj::Promise<void> closeSession(CloseSessionContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      set_host_context(&scope, &m_allocator);
+      current_scope = &scope;
       auto promise_id = context.getParams().getPromiseId();
       auto session_id = context.getParams().getSessionId();
       m_cdm->CloseSession(promise_id, session_id.begin(), session_id.size());
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -292,10 +268,9 @@ public:
   kj::Promise<void> timerExpired(TimerExpiredContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      set_host_context(&scope, &m_allocator);
+      current_scope = &scope;
       auto context_ = reinterpret_cast<void*>(context.getParams().getContext());
       m_cdm->TimerExpired(context_);
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -303,7 +278,8 @@ public:
   kj::Promise<void> decrypt(DecryptContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      set_host_context(&scope, &m_allocator);
+      current_arena = &m_allocator;
+      current_scope = &scope;
 
       auto encrypted_buffer = get_input_buffer_and_fix_pointers(
         reinterpret_cast<uint8_t*>(m_encrypted_buffers), context.getParams().getEncryptedBufferOffset());
@@ -325,8 +301,6 @@ public:
       }
 
       context.getResults().setStatus(status);
-
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -334,7 +308,7 @@ public:
   kj::Promise<void> initializeVideoDecoder(InitializeVideoDecoderContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      set_host_context(&scope, &m_allocator);
+      current_scope = &scope;
 
       cdm::VideoDecoderConfig_2 video_decoder_config;
       video_decoder_config.codec             = static_cast<cdm::VideoCodec>(context.getParams().getVideoDecoderConfig().getCodec());
@@ -350,7 +324,6 @@ public:
       cdm::Status status = m_cdm->InitializeVideoDecoder(video_decoder_config);
 
       context.getResults().setStatus(status);
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -358,10 +331,9 @@ public:
   kj::Promise<void> deinitializeDecoder(DeinitializeDecoderContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      set_host_context(&scope, &m_allocator);
+      current_scope = &scope;
       auto decoder_type = static_cast<cdm::StreamType>(context.getParams().getDecoderType());
       m_cdm->DeinitializeDecoder(decoder_type);
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -369,10 +341,9 @@ public:
   kj::Promise<void> resetDecoder(ResetDecoderContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      set_host_context(&scope, &m_allocator);
+      current_scope = &scope;
       auto decoder_type = static_cast<cdm::StreamType>(context.getParams().getDecoderType());
       m_cdm->ResetDecoder(decoder_type);
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -380,7 +351,8 @@ public:
   kj::Promise<void> decryptAndDecodeFrame(DecryptAndDecodeFrameContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      set_host_context(&scope, &m_allocator);
+      current_arena = &m_allocator;
+      current_scope = &scope;
 
       auto encrypted_buffer = get_input_buffer_and_fix_pointers(
         reinterpret_cast<uint8_t*>(m_encrypted_buffers), context.getParams().getEncryptedBufferOffset());
@@ -413,8 +385,6 @@ public:
       }
 
       context.getResults().setStatus(status);
-
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -422,12 +392,11 @@ public:
   kj::Promise<void> onQueryOutputProtectionStatus(OnQueryOutputProtectionStatusContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      set_host_context(&scope, &m_allocator);
+      current_scope = &scope;
       auto result                 = context.getParams().getResult();
       auto link_mask              = context.getParams().getLinkMask();
       auto output_protection_mask = context.getParams().getOutputProtectionMask();
       m_cdm->OnQueryOutputProtectionStatus(static_cast<cdm::QueryResult>(result), link_mask, output_protection_mask);
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -435,12 +404,10 @@ public:
   kj::Promise<void> onStorageId(OnStorageIdContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      host_ctx.scope = nullptr; // meh
-      set_host_context(&scope, &m_allocator);
+      current_scope = &scope;
       auto version    = context.getParams().getVersion();
       auto storage_id = context.getParams().getStorageId();
       m_cdm->OnStorageId(version, storage_id.begin(), storage_id.size());
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -511,10 +478,9 @@ public:
   kj::Promise<void> onOpenComplete(OnOpenCompleteContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      set_host_context(&scope, nullptr);
+      current_scope = &scope;
       auto status = context.getParams().getStatus();
       m_client->OnOpenComplete(static_cast<cdm::FileIOClient::Status>(status));
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -522,11 +488,10 @@ public:
   kj::Promise<void> onReadComplete(OnReadCompleteContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      set_host_context(&scope, nullptr);
+      current_scope = &scope;
       auto status = context.getParams().getStatus();
       auto data   = context.getParams().getData();
       m_client->OnReadComplete(static_cast<cdm::FileIOClient::Status>(status), data.begin(), data.size());
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -534,10 +499,9 @@ public:
   kj::Promise<void> onWriteComplete(OnWriteCompleteContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
-      set_host_context(&scope, nullptr);
+      current_scope = &scope;
       auto status = context.getParams().getStatus();
       m_client->OnWriteComplete(static_cast<cdm::FileIOClient::Status>(status));
-      clear_host_context();
       TRACK_EXIT();
     });
   }
@@ -552,7 +516,8 @@ class HostWrapper: public cdm::Host_11 {
 public:
 
   cdm::Buffer* Allocate(uint32_t capacity) override {
-    return static_cast<cdm::Buffer*>(new XBuffer(capacity, host_ctx.arena->allocate(capacity)));
+    KJ_ASSERT(current_arena != nullptr);
+    return static_cast<cdm::Buffer*>(new XBuffer(capacity, current_arena->allocate(capacity)));
   }
 
   void SetTimer(int64_t delay_ms, void* context) override {
@@ -703,7 +668,12 @@ public:
     TRACK_ENTRY(client);
     auto request = m_host.createFileIORequest();
     request.setClient(kj::heap<FileIOClientProxyImpl>(client));
-    auto response = request.send().wait(*host_ctx.scope);
+
+    KJ_ASSERT(current_scope != nullptr);
+    auto scope    = current_scope;
+    auto response = request.send().wait(*scope);
+    current_scope = scope; // restore in case some fiber messed it up
+
     auto file_io  = response.hasFileIO() ? new FileIOWrapper(response.getFileIO()) : nullptr;
     TRACK_EXIT(file_io);
     return file_io;
@@ -795,9 +765,7 @@ public:
       //TODO: somebody is supposed to dispose of the host object
       void* host = reinterpret_cast<void*>(new HostWrapper(kj::mv(host_proxy)));
 
-      set_host_context(&scope, &allocator);
       void* cdm  = create_cdm_inst_func(cdm_interface_version, key_system.begin(), key_system.size(), get_cdm_host, host);
-      clear_host_context();
       KJ_ASSERT(cdm != nullptr);
 
       context.getResults().setCdmProxy(kj::heap<CdmProxyImpl>(reinterpret_cast<cdm::ContentDecryptionModule_11*>(cdm), kj::mv(memfd), kj::mv(allocator), encrypted_buffers));
