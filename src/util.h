@@ -1,3 +1,5 @@
+#pragma once
+
 #include <sys/mman.h>
 #include <kj/common.h>
 

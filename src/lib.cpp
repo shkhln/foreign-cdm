@@ -14,6 +14,7 @@
 #include <cdm/content_decryption_module.h>
 #include "cdm.capnp.h"
 #include "config.h"
+#include "debug.h"
 #include "util.h"
 
 static uint32_t write_input_buffer(const cdm::InputBuffer_2& source, XAlloc& allocator) {
@@ -55,43 +56,43 @@ class CdmWrapper: public cdm::ContentDecryptionModule_11 {
 public:
 
   void Initialize(bool allow_distinctive_identifier, bool allow_persistent_state, bool use_hw_secure_codecs) override {
-    KJ_DLOG(INFO, "Initialize", allow_distinctive_identifier, allow_persistent_state, use_hw_secure_codecs);
+    TRACK_ENTRY(allow_distinctive_identifier, allow_persistent_state, use_hw_secure_codecs);
     auto request = m_cdm.initializeRequest();
     request.setAllowDistinctiveIdentifier(allow_distinctive_identifier);
     request.setAllowPersistentState(allow_persistent_state);
     request.setUseHwSecureCodecs(use_hw_secure_codecs);
     request.send().wait(m_io.waitScope);
-    KJ_DLOG(INFO, "exiting Initialize");
+    TRACK_EXIT();
   }
 
   void GetStatusForPolicy(uint32_t promise_id, const cdm::Policy& policy) override {
-    KJ_DLOG(INFO, "GetStatusForPolicy", promise_id, policy.min_hdcp_version);
+    TRACK_ENTRY(promise_id, policy.min_hdcp_version);
     auto request = m_cdm.getStatusForPolicyRequest();
     request.setPromiseId(promise_id);
     request.getPolicy().setMinHdcpVersion(policy.min_hdcp_version);
     request.send().wait(m_io.waitScope);
-    KJ_DLOG(INFO, "exiting GetStatusForPolicy");
+    TRACK_EXIT();
   }
 
   void SetServerCertificate(uint32_t promise_id, const uint8_t* server_certificate_data, uint32_t server_certificate_data_size) override {
-    KJ_DLOG(INFO, "SetServerCertificate", promise_id, server_certificate_data, server_certificate_data_size);
+    TRACK_ENTRY(promise_id, server_certificate_data, server_certificate_data_size);
     auto request = m_cdm.setServerCertificateRequest();
     request.setPromiseId(promise_id);
     request.setServerCertificateData(kj::arrayPtr(server_certificate_data, server_certificate_data_size));
     request.send().wait(m_io.waitScope);
-    KJ_DLOG(INFO, "exiting SetServerCertificate");
+    TRACK_EXIT();
   }
 
   void CreateSessionAndGenerateRequest(
     uint32_t promise_id, cdm::SessionType session_type, cdm::InitDataType init_data_type, const uint8_t* init_data, uint32_t init_data_size) override {
-    KJ_DLOG(INFO, "CreateSessionAndGenerateRequest", promise_id, session_type, init_data_type, init_data, init_data_size);
+    TRACK_ENTRY(promise_id, session_type, init_data_type, init_data, init_data_size);
     auto request = m_cdm.createSessionAndGenerateRequestRequest();
     request.setPromiseId(promise_id);
     request.setSessionType(session_type);
     request.setInitDataType(init_data_type);
     request.setInitData(kj::arrayPtr(init_data, init_data_size));
     request.send().wait(m_io.waitScope);
-    KJ_DLOG(INFO, "exiting CreateSessionAndGenerateRequest");
+    TRACK_EXIT();
   }
 
   void LoadSession(uint32_t promise_id, cdm::SessionType session_type, const char* session_id, uint32_t session_id_size) override {
@@ -99,22 +100,22 @@ public:
   }
 
   void UpdateSession(uint32_t promise_id, const char* session_id, uint32_t session_id_size, const uint8_t* response, uint32_t response_size) override {
-    KJ_DLOG(INFO, "UpdateSession", promise_id, session_id, session_id_size, response, response_size);
+    TRACK_ENTRY(promise_id, session_id, session_id_size, response, response_size);
     auto request = m_cdm.updateSessionRequest();
     request.setPromiseId(promise_id);
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
     request.setResponse(kj::arrayPtr(response, response_size));
     request.send().wait(m_io.waitScope);
-    KJ_DLOG(INFO, "exiting UpdateSession");
+    TRACK_EXIT();
   }
 
   void CloseSession(uint32_t promise_id, const char* session_id, uint32_t session_id_size) override {
-    KJ_DLOG(INFO, "CloseSession", promise_id, session_id, session_id_size);
+    TRACK_ENTRY(promise_id, session_id, session_id_size);
     auto request = m_cdm.closeSessionRequest();
     request.setPromiseId(promise_id);
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
     request.send().wait(m_io.waitScope);
-    KJ_DLOG(INFO, "exiting CloseSession");
+    TRACK_EXIT();
   }
 
   void RemoveSession(uint32_t promise_id, const char* session_id, uint32_t session_id_size) override {
@@ -122,15 +123,15 @@ public:
   }
 
   void TimerExpired(void* context) override {
-    KJ_DLOG(INFO, "TimerExpired", context);
+    TRACK_ENTRY(context);
     auto request = m_cdm.timerExpiredRequest();
     request.setContext(reinterpret_cast<uint64_t>(context));
     request.send().wait(m_io.waitScope);
-    KJ_DLOG(INFO, "exiting TimerExpired");
+    TRACK_EXIT();
   }
 
   cdm::Status Decrypt(const cdm::InputBuffer_2& encrypted_buffer, cdm::DecryptedBlock* decrypted_buffer) override {
-    KJ_DLOG(INFO, "Decrypt");
+    TRACK_ENTRY(&encrypted_buffer, decrypted_buffer);
     KJ_ASSERT(decrypted_buffer->DecryptedBuffer() == nullptr);
 
     auto request = m_cdm.decryptRequest();
@@ -155,7 +156,7 @@ public:
       decrypted_buffer->SetTimestamp(source.getTimestamp());
     }
 
-    KJ_DLOG(INFO, "exiting Decrypt", status);
+    TRACK_EXIT(INFO, status);
     return status;
   }
 
@@ -164,7 +165,7 @@ public:
   }
 
   cdm::Status InitializeVideoDecoder(const cdm::VideoDecoderConfig_2& video_decoder_config) override {
-    KJ_DLOG(INFO, "InitializeVideoDecoder");
+    TRACK_ENTRY();
 
     auto request = m_cdm.initializeVideoDecoderRequest();
     {
@@ -183,28 +184,28 @@ public:
     auto response = request.send().wait(m_io.waitScope);
     auto status   = static_cast<cdm::Status>(response.getStatus());
 
-    KJ_DLOG(INFO, "exiting InitializeVideoDecoder", status);
+    TRACK_EXIT(status);
     return status;
   }
 
   void DeinitializeDecoder(cdm::StreamType decoder_type) override {
-    KJ_DLOG(INFO, "DeinitializeDecoder", decoder_type);
+    TRACK_ENTRY(decoder_type);
     auto request = m_cdm.deinitializeDecoderRequest();
     request.setDecoderType(decoder_type);
     request.send().wait(m_io.waitScope);
-    KJ_DLOG(INFO, "exiting DeinitializeDecoder");
+    TRACK_EXIT();
   }
 
   void ResetDecoder(cdm::StreamType decoder_type) override {
-    KJ_DLOG(INFO, "ResetDecoder", decoder_type);
+    TRACK_ENTRY(decoder_type);
     auto request = m_cdm.resetDecoderRequest();
     request.setDecoderType(decoder_type);
     request.send().wait(m_io.waitScope);
-    KJ_DLOG(INFO, "exiting ResetDecoder");
+    TRACK_EXIT();
   }
 
   cdm::Status DecryptAndDecodeFrame(const cdm::InputBuffer_2& encrypted_buffer, cdm::VideoFrame* video_frame) override {
-    KJ_DLOG(INFO, "DecryptAndDecodeFrame");
+    TRACK_ENTRY(&encrypted_buffer, video_frame);
     KJ_ASSERT(video_frame->FrameBuffer() == nullptr);
 
     auto request = m_cdm.decryptAndDecodeFrameRequest();
@@ -240,7 +241,7 @@ public:
       video_frame->SetTimestamp(source.getTimestamp());
     }
 
-    KJ_DLOG(INFO, "exiting DecryptAndDecodeFrame", status);
+    TRACK_EXIT(status);
     return status;
   }
 
@@ -253,22 +254,22 @@ public:
   }
 
   void OnQueryOutputProtectionStatus(cdm::QueryResult result, uint32_t link_mask, uint32_t output_protection_mask) override {
-    KJ_DLOG(INFO, "OnQueryOutputProtectionStatus", result, link_mask, output_protection_mask);
+    TRACK_ENTRY(result, link_mask, output_protection_mask);
     auto request = m_cdm.onQueryOutputProtectionStatusRequest();
     request.setResult(result);
     request.setLinkMask(link_mask);
     request.setOutputProtectionMask(output_protection_mask);
     request.send().wait(m_io.waitScope);
-    KJ_DLOG(INFO, "exiting OnQueryOutputProtectionStatus");
+    TRACK_EXIT();
   }
 
   void OnStorageId(uint32_t version, const uint8_t* storage_id, uint32_t storage_id_size) override {
-    KJ_DLOG(INFO, "OnStorageId", version, storage_id, storage_id_size);
+    TRACK_ENTRY(version, storage_id, storage_id_size);
     auto request = m_cdm.onStorageIdRequest();
     request.setVersion(version);
     request.setStorageId(kj::arrayPtr(storage_id, storage_id_size));
     request.send().wait(m_io.waitScope);
-    KJ_DLOG(INFO, "exiting OnStorageId");
+    TRACK_EXIT();
   }
 
   void Destroy() override {
@@ -300,32 +301,32 @@ class FileIOProxyImpl final: public FileIOProxy::Server {
 public:
 
   kj::Promise<void> open(OpenContext context) override {
-    KJ_DLOG(INFO, "open");
+    TRACK_ENTRY();
     auto file_name = context.getParams().getFileName();
     m_file_io->Open(file_name.begin(), file_name.size());
-    KJ_DLOG(INFO, "exiting open");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   kj::Promise<void> read(ReadContext context) override {
-    KJ_DLOG(INFO, "read");
+    TRACK_ENTRY();
     m_file_io->Read();
-    KJ_DLOG(INFO, "exiting read");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   kj::Promise<void> write(WriteContext context) override {
-    KJ_DLOG(INFO, "write");
+    TRACK_ENTRY();
     auto data = context.getParams().getData();
     m_file_io->Write(data.begin(), data.size());
-    KJ_DLOG(INFO, "exiting write");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   kj::Promise<void> close(CloseContext context) override {
-    KJ_DLOG(INFO, "close");
+    TRACK_ENTRY();
     m_file_io->Close();
-    KJ_DLOG(INFO, "exiting close");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
@@ -339,28 +340,28 @@ class FileIOClientWrapper: public cdm::FileIOClient {
 public:
 
   void OnOpenComplete(cdm::FileIOClient::Status status) override {
-    KJ_DLOG(INFO, "OnOpenComplete", static_cast<uint32_t>(status));
+    TRACK_ENTRY(static_cast<uint32_t>(status));
     auto request = m_client.onOpenCompleteRequest();
     request.setStatus(static_cast<uint32_t>(status));
     request.send().wait(io.waitScope);
-    KJ_DLOG(INFO, "exiting OnOpenComplete");
+    TRACK_EXIT();
   }
 
   void OnReadComplete(cdm::FileIOClient::Status status, const uint8_t* data, uint32_t data_size) override {
-    KJ_DLOG(INFO, "OnReadComplete", static_cast<uint32_t>(status));
+    TRACK_ENTRY(static_cast<uint32_t>(status), data, data_size);
     auto request = m_client.onReadCompleteRequest();
     request.setStatus(static_cast<uint32_t>(status));
     request.setData(kj::arrayPtr(data, data_size));
     request.send().wait(io.waitScope);
-    KJ_DLOG(INFO, "exiting OnReadComplete");
+    TRACK_EXIT();
   }
 
   void OnWriteComplete(cdm::FileIOClient::Status status) override {
-    KJ_DLOG(INFO, "OnWriteComplete", static_cast<uint32_t>(status));
+    TRACK_ENTRY(static_cast<uint32_t>(status));
     auto request = m_client.onWriteCompleteRequest();
     request.setStatus(static_cast<uint32_t>(status));
     request.send().wait(io.waitScope);
-    KJ_DLOG(INFO, "exiting OnWriteComplete");
+    TRACK_EXIT();
   }
 
   FileIOClientWrapper(FileIOClientProxy::Client&& client) : m_client(client) {}
@@ -377,71 +378,71 @@ class HostProxyImpl final: public HostProxy::Server {
 public:
 
   kj::Promise<void> setTimer(SetTimerContext context) override {
-    KJ_DLOG(INFO, "setTimer");
+    TRACK_ENTRY(context.getParams());
     auto delay_ms = context.getParams().getDelayMs();
     auto context_ = reinterpret_cast<void*>(context.getParams().getContext());
     m_host->SetTimer(delay_ms, context_);
-    KJ_DLOG(INFO, "exiting setTimer");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   kj::Promise<void> onInitialized(OnInitializedContext context) override {
-    KJ_DLOG(INFO, "onInitialized");
+    TRACK_ENTRY(context.getParams());
     auto success = context.getParams().getSuccess();
     m_host->OnInitialized(success);
-    KJ_DLOG(INFO, "exiting onInitialized");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   kj::Promise<void> onResolveKeyStatusPromise(OnResolveKeyStatusPromiseContext context) override {
-    KJ_DLOG(INFO, "onResolveKeyStatusPromise");
+    TRACK_ENTRY(context.getParams());
     auto promise_id = context.getParams().getPromiseId();
     auto key_status = context.getParams().getKeyStatus();
     m_host->OnResolveKeyStatusPromise(promise_id, static_cast<cdm::KeyStatus>(key_status));
-    KJ_DLOG(INFO, "exiting onResolveKeyStatusPromise");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   kj::Promise<void> onResolveNewSessionPromise(OnResolveNewSessionPromiseContext context) override {
-    KJ_DLOG(INFO, "onResolveNewSessionPromise");
+    TRACK_ENTRY(context.getParams());
     auto promise_id = context.getParams().getPromiseId();
     auto session_id = context.getParams().getSessionId();
     m_host->OnResolveNewSessionPromise(promise_id, session_id.begin(), session_id.size());
-    KJ_DLOG(INFO, "exiting onResolveNewSessionPromise");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   kj::Promise<void> onResolvePromise(OnResolvePromiseContext context) override {
-    KJ_DLOG(INFO, "onResolvePromise");
+    TRACK_ENTRY(context.getParams());
     auto promise_id = context.getParams().getPromiseId();
     m_host->OnResolvePromise(promise_id);
-    KJ_DLOG(INFO, "exiting onResolvePromise");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   kj::Promise<void> onRejectPromise(OnRejectPromiseContext context) override {
-    KJ_DLOG(INFO, "onRejectPromise");
+    TRACK_ENTRY(context.getParams());
     auto promise_id    = context.getParams().getPromiseId();
     auto exception     = context.getParams().getException();
     auto system_code   = context.getParams().getSystemCode();
     auto error_message = context.getParams().getErrorMessage();
     m_host->OnRejectPromise(promise_id, static_cast<cdm::Exception>(exception), system_code, error_message.begin(), error_message.size());
-    KJ_DLOG(INFO, "exiting onRejectPromise");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   kj::Promise<void> onSessionMessage(OnSessionMessageContext context) override {
-    KJ_DLOG(INFO, "onSessionMessage");
+    TRACK_ENTRY(context.getParams());
     auto session_id   = context.getParams().getSessionId();
     auto message_type = context.getParams().getMessageType();
     auto message      = context.getParams().getMessage();
     m_host->OnSessionMessage(session_id.begin(), session_id.size(), static_cast<cdm::MessageType>(message_type), message.begin(), message.size());
-    KJ_DLOG(INFO, "exiting onSessionMessage");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   kj::Promise<void> onSessionKeysChange(OnSessionKeysChangeContext context) override {
-    KJ_DLOG(INFO, "onSessionKeysChange");
+    TRACK_ENTRY(context.getParams());
 
     auto session_id                = context.getParams().getSessionId();
     auto has_additional_usable_key = context.getParams().getHasAdditionalUsableKey();
@@ -456,60 +457,60 @@ public:
 
     m_host->OnSessionKeysChange(session_id.begin(), session_id.size(), has_additional_usable_key, keys_info.begin(), keys_info.size());
 
-    KJ_DLOG(INFO, "exiting onSessionKeysChange");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   kj::Promise<void> onExpirationChange(OnExpirationChangeContext context) override {
-    KJ_DLOG(INFO, "onExpirationChange");
+    TRACK_ENTRY(context.getParams());
     auto session_id      = context.getParams().getSessionId();
     auto new_expiry_time = context.getParams().getNewExpiryTime();
     m_host->OnExpirationChange(session_id.begin(), session_id.size(), new_expiry_time);
-    KJ_DLOG(INFO, "exiting onExpirationChange");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   kj::Promise<void> onSessionClosed(OnSessionClosedContext context) override {
-    KJ_DLOG(INFO, "onSessionClosed");
+    TRACK_ENTRY(context.getParams());
     auto session_id = context.getParams().getSessionId();
     m_host->OnSessionClosed(session_id.begin(), session_id.size());
-    KJ_DLOG(INFO, "exiting onSessionClosed");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   kj::Promise<void> queryOutputProtectionStatus(QueryOutputProtectionStatusContext context) override {
-    KJ_DLOG(INFO, "queryOutputProtectionStatus");
+    TRACK_ENTRY(context.getParams());
     m_host->QueryOutputProtectionStatus();
-    KJ_DLOG(INFO, "exiting queryOutputProtectionStatus");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   //TODO: who is supposed to dispose of the FileIO object?
   kj::Promise<void> createFileIO(CreateFileIOContext context) override {
-    KJ_DLOG(INFO, "createFileIO");
+    TRACK_ENTRY(context.getParams());
     auto file_io_client = context.getParams().getClient();
     auto file_io = m_host->CreateFileIO(new FileIOClientWrapper(kj::mv(file_io_client)));
     if (file_io != nullptr) {
       context.getResults().setFileIO(kj::heap<FileIOProxyImpl>(file_io));
     }
-    KJ_DLOG(INFO, "exiting createFileIO");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   kj::Promise<void> requestStorageId(RequestStorageIdContext context) override {
-    KJ_DLOG(INFO, "requestStorageId");
+    TRACK_ENTRY(context.getParams());
     auto version = context.getParams().getVersion();
     m_host->RequestStorageId(version);
-    KJ_DLOG(INFO, "exiting requestStorageId");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   kj::Promise<void> reportMetrics(ReportMetricsContext context) override {
-    KJ_DLOG(INFO, "reportMetrics");
+    TRACK_ENTRY(context.getParams());
     auto metric_name = static_cast<cdm::MetricName>(context.getParams().getMetricName());
     auto value       = context.getParams().getValue();
     m_host->ReportMetrics(metric_name, value);
-    KJ_DLOG(INFO, "exiting reportMetrics");
+    TRACK_EXIT();
     return kj::READY_NOW;
   }
 

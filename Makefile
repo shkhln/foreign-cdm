@@ -24,7 +24,7 @@ util: build/override-fbsd.so build/override-linux.so
 
 all: fcdm lcdm util
 
-build/fcdm-fbsd.so: src/config.h src/lib.cpp src/util.h src/cdm.capnp.h build/capnp-fbsd
+build/fcdm-fbsd.so: src/config.h src/debug.h src/lib.cpp src/util.h src/cdm.capnp.h build/capnp-fbsd
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) -std=c++17 $(KJ_DEBUG) -Ithird_party -Ithird_party/capnproto/c++/src -fPIC -shared -o $(.TARGET) \
  -Wl,--whole-archive \
@@ -38,7 +38,7 @@ build/fcdm-fbsd.so: src/config.h src/lib.cpp src/util.h src/cdm.capnp.h build/ca
  src/lib.cpp \
  -pthread
 
-build/fcdm-linux.so: src/config.h src/lib.cpp src/util.h src/cdm.capnp.h build/capnp-linux
+build/fcdm-linux.so: src/config.h src/debug.h src/lib.cpp src/util.h src/cdm.capnp.h build/capnp-linux
 	mkdir -p build
 	${LINUX_CC:S|gcc$|g++|} $(LINUX_CXXFLAGS) $(KJ_DEBUG) -Ithird_party -Ithird_party/capnproto/c++/src -fPIC -shared -o $(.TARGET) \
  -Wl,--whole-archive \
@@ -52,7 +52,7 @@ build/fcdm-linux.so: src/config.h src/lib.cpp src/util.h src/cdm.capnp.h build/c
  src/lib.cpp \
  -pthread -ldl
 
-build/fcdm-worker: src/config.h src/worker.cpp src/util.h src/cdm.capnp.h build/capnp-linux
+build/fcdm-worker: src/config.h src/debug.h src/worker.cpp src/util.h src/cdm.capnp.h build/capnp-linux
 	mkdir -p build
 	${LINUX_CC:S|gcc$|g++|} $(LINUX_CXXFLAGS) $(KJ_DEBUG) -Ithird_party -Ithird_party/capnproto/c++/src -o $(.TARGET) \
  -Wl,--whole-archive \
