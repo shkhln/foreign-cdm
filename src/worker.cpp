@@ -435,6 +435,7 @@ public:
   kj::Promise<void> onStorageId(OnStorageIdContext context) override {
     TRACK_ENTRY(context.getParams());
     return kj::startFiber(FIBER_STACK_SIZE, [context, this](kj::WaitScope& scope) mutable {
+      clear_host_context(); // meh
       set_host_context(&scope, &m_allocator);
       auto version    = context.getParams().getVersion();
       auto storage_id = context.getParams().getStorageId();
@@ -584,7 +585,9 @@ public:
     auto request = m_host.onResolveNewSessionPromiseRequest();
     request.setPromiseId(promise_id);
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
-    request.send().wait(*host_ctx.scope);
+    request.send().detach([](kj::Exception&& exception) {
+      KJ_LOG(FATAL, "onResolveNewSessionPromise request failed", exception);
+    });
     TRACK_EXIT();
   }
 
@@ -613,7 +616,9 @@ public:
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
     request.setMessageType(message_type);
     request.setMessage(kj::StringPtr(message, message_size));
-    request.send().wait(*host_ctx.scope);
+    request.send().detach([](kj::Exception&& exception) {
+      KJ_LOG(FATAL, "onSessionMessage request failed", exception);
+    });
     TRACK_EXIT();
   }
 

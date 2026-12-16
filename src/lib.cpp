@@ -268,7 +268,9 @@ public:
     auto request = m_cdm.onStorageIdRequest();
     request.setVersion(version);
     request.setStorageId(kj::arrayPtr(storage_id, storage_id_size));
-    request.send().wait(m_io.waitScope);
+    request.send().detach([](kj::Exception&& exception) {
+      KJ_LOG(FATAL, "onStorageId request failed", exception);
+    });
     TRACK_EXIT();
   }
 
