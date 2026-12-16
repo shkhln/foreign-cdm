@@ -42,10 +42,24 @@ static uint32_t write_input_buffer(const cdm::InputBuffer_2& source, XAlloc& all
   return allocator.getOffset(reinterpret_cast<uint8_t*>(input_buffer));
 }
 
+static thread_local kj::AsyncIoContext io = kj::setupAsyncIo();
+
+static void wait_or_detach(kj::Promise<void>&& promise) {
+  static thread_local bool waiting = false;
+  if (!waiting) {
+    waiting = true;
+    promise.wait(io.waitScope);
+    waiting = false;
+  } else {
+    promise.detach([](kj::Exception&& exception) {
+      KJ_LOG(FATAL, "request failed", exception);
+    });
+  }
+}
+
 class CdmWrapper: public cdm::ContentDecryptionModule_11 {
 
   pid_t                              m_worker_pid;
-  kj::AsyncIoContext&                m_io;
   kj::Own<kj::AsyncCapabilityStream> m_stream;
   kj::Own<capnp::TwoPartyClient>     m_client;
   CdmProxy::Client                   m_cdm;
@@ -61,7 +75,7 @@ public:
     request.setAllowDistinctiveIdentifier(allow_distinctive_identifier);
     request.setAllowPersistentState(allow_persistent_state);
     request.setUseHwSecureCodecs(use_hw_secure_codecs);
-    request.send().wait(m_io.waitScope);
+    request.send().wait(io.waitScope);
     TRACK_EXIT();
   }
 
@@ -70,7 +84,7 @@ public:
     auto request = m_cdm.getStatusForPolicyRequest();
     request.setPromiseId(promise_id);
     request.getPolicy().setMinHdcpVersion(policy.min_hdcp_version);
-    request.send().wait(m_io.waitScope);
+    request.send().wait(io.waitScope);
     TRACK_EXIT();
   }
 
@@ -79,7 +93,7 @@ public:
     auto request = m_cdm.setServerCertificateRequest();
     request.setPromiseId(promise_id);
     request.setServerCertificateData(kj::arrayPtr(server_certificate_data, server_certificate_data_size));
-    request.send().wait(m_io.waitScope);
+    request.send().wait(io.waitScope);
     TRACK_EXIT();
   }
 
@@ -91,7 +105,7 @@ public:
     request.setSessionType(session_type);
     request.setInitDataType(init_data_type);
     request.setInitData(kj::arrayPtr(init_data, init_data_size));
-    request.send().wait(m_io.waitScope);
+    request.send().wait(io.waitScope);
     TRACK_EXIT();
   }
 
@@ -105,7 +119,7 @@ public:
     request.setPromiseId(promise_id);
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
     request.setResponse(kj::arrayPtr(response, response_size));
-    request.send().wait(m_io.waitScope);
+    request.send().wait(io.waitScope);
     TRACK_EXIT();
   }
 
@@ -114,7 +128,7 @@ public:
     auto request = m_cdm.closeSessionRequest();
     request.setPromiseId(promise_id);
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
-    request.send().wait(m_io.waitScope);
+    request.send().wait(io.waitScope);
     TRACK_EXIT();
   }
 
@@ -126,7 +140,7 @@ public:
     TRACK_ENTRY(context);
     auto request = m_cdm.timerExpiredRequest();
     request.setContext(reinterpret_cast<uint64_t>(context));
-    request.send().wait(m_io.waitScope);
+    request.send().wait(io.waitScope);
     TRACK_EXIT();
   }
 
@@ -139,7 +153,7 @@ public:
     uint32_t offset = write_input_buffer(encrypted_buffer, m_allocator);
     request.setEncryptedBufferOffset(offset);
 
-    auto response = request.send().wait(m_io.waitScope);
+    auto response = request.send().wait(io.waitScope);
     auto status   = static_cast<cdm::Status>(response.getStatus());
 
     m_allocator.forget();
@@ -181,7 +195,7 @@ public:
       req_video_decoder_config.setExtraData(kj::arrayPtr(video_decoder_config.extra_data, video_decoder_config.extra_data_size));
       req_video_decoder_config.setEncryptionScheme(static_cast<uint32_t>(video_decoder_config.encryption_scheme));
     }
-    auto response = request.send().wait(m_io.waitScope);
+    auto response = request.send().wait(io.waitScope);
     auto status   = static_cast<cdm::Status>(response.getStatus());
 
     TRACK_EXIT(status);
@@ -192,7 +206,7 @@ public:
     TRACK_ENTRY(decoder_type);
     auto request = m_cdm.deinitializeDecoderRequest();
     request.setDecoderType(decoder_type);
-    request.send().wait(m_io.waitScope);
+    request.send().wait(io.waitScope);
     TRACK_EXIT();
   }
 
@@ -200,7 +214,7 @@ public:
     TRACK_ENTRY(decoder_type);
     auto request = m_cdm.resetDecoderRequest();
     request.setDecoderType(decoder_type);
-    request.send().wait(m_io.waitScope);
+    request.send().wait(io.waitScope);
     TRACK_EXIT();
   }
 
@@ -213,7 +227,7 @@ public:
     uint32_t offset = write_input_buffer(encrypted_buffer, m_allocator);
     request.setEncryptedBufferOffset(offset);
 
-    auto response = request.send().wait(m_io.waitScope);
+    auto response = request.send().wait(io.waitScope);
     auto status   = static_cast<cdm::Status>(response.getStatus());
 
     m_allocator.forget();
@@ -259,7 +273,7 @@ public:
     request.setResult(result);
     request.setLinkMask(link_mask);
     request.setOutputProtectionMask(output_protection_mask);
-    request.send().wait(m_io.waitScope);
+    wait_or_detach(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -268,9 +282,7 @@ public:
     auto request = m_cdm.onStorageIdRequest();
     request.setVersion(version);
     request.setStorageId(kj::arrayPtr(storage_id, storage_id_size));
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "onStorageId request failed", exception);
-    });
+    wait_or_detach(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -282,9 +294,9 @@ public:
     //~ KJ_SYSCALL(waitpid(m_worker_pid, &status, 0));
   }
 
-  CdmWrapper(pid_t worker_pid, kj::AsyncIoContext& io, kj::Own<kj::AsyncCapabilityStream> stream, kj::Own<capnp::TwoPartyClient> client,
+  CdmWrapper(pid_t worker_pid, kj::Own<kj::AsyncCapabilityStream> stream, kj::Own<capnp::TwoPartyClient> client,
     CdmProxy::Client cdm, cdm::Host_11* host, XAlloc allocator, void* decrypted_buffers) :
-      m_worker_pid(worker_pid), m_io(io), m_stream(kj::mv(stream)), m_client(kj::mv(client)),
+      m_worker_pid(worker_pid), m_stream(kj::mv(stream)), m_client(kj::mv(client)),
         m_cdm(kj::mv(cdm)), m_host(host), m_allocator(kj::mv(allocator)), m_decrypted_buffers(decrypted_buffers) {}
 
   ~CdmWrapper() noexcept override {
@@ -293,8 +305,6 @@ public:
     }
   }
 };
-
-static thread_local kj::AsyncIoContext io = kj::setupAsyncIo();
 
 class FileIOProxyImpl final: public FileIOProxy::Server {
 
@@ -345,7 +355,7 @@ public:
     TRACK_ENTRY(static_cast<uint32_t>(status));
     auto request = m_client.onOpenCompleteRequest();
     request.setStatus(static_cast<uint32_t>(status));
-    request.send().wait(io.waitScope);
+    wait_or_detach(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -354,7 +364,7 @@ public:
     auto request = m_client.onReadCompleteRequest();
     request.setStatus(static_cast<uint32_t>(status));
     request.setData(kj::arrayPtr(data, data_size));
-    request.send().wait(io.waitScope);
+    wait_or_detach(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -362,7 +372,7 @@ public:
     TRACK_ENTRY(static_cast<uint32_t>(status));
     auto request = m_client.onWriteCompleteRequest();
     request.setStatus(static_cast<uint32_t>(status));
-    request.send().wait(io.waitScope);
+    wait_or_detach(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -626,7 +636,7 @@ CDM_API void* CreateCdmInstance(int cdm_interface_version, const char* key_syste
     KJ_FAIL_SYSCALL("mmap", errno);
   }
 
-  return reinterpret_cast<void*>(new CdmWrapper(pid, io, kj::mv(stream), kj::mv(client), kj::mv(cdm), host, kj::mv(allocator), decrypted_buffers));
+  return reinterpret_cast<void*>(new CdmWrapper(pid, kj::mv(stream), kj::mv(client), kj::mv(cdm), host, kj::mv(allocator), decrypted_buffers));
 }
 
 CDM_API const char* GetCdmVersion() {
