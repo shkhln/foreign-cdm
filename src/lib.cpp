@@ -156,7 +156,7 @@ public:
       decrypted_buffer->SetTimestamp(source.getTimestamp());
     }
 
-    TRACK_EXIT(INFO, status);
+    TRACK_EXIT(status);
     return status;
   }
 
