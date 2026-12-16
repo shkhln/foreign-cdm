@@ -789,6 +789,9 @@ int main(int argc, char* argv[]) {
     context.increaseLoggingVerbosity();
   }
 
+  // capnproto's own crash handler is rather unhelpful
+  (void)dlopen("libSegFault.so", RTLD_LAZY);
+
   char* cdm_path = getenv("FCDM_CDM_SO_PATH");
   if (cdm_path == nullptr) {
     KJ_LOG(FATAL, "FCDM_CDM_SO_PATH is not set");
