@@ -450,57 +450,6 @@ public:
   ~CdmProxyImpl() {}
 };
 
-class FileIOWrapper: public cdm::FileIO {
-
-  FileIOProxy::Client m_file_io;
-
-public:
-
-  void Open(const char* file_name, uint32_t file_name_size) override {
-    TRACK_ENTRY(file_name, file_name_size);
-    auto request = m_file_io.openRequest();
-    request.setFileName(kj::StringPtr(file_name, file_name_size));
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "open request failed", exception);
-    });
-    TRACK_EXIT();
-  }
-
-  void Read() override {
-    TRACK_ENTRY();
-    auto request = m_file_io.readRequest();
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "read request failed", exception);
-    });
-    TRACK_EXIT();
-  }
-
-  void Write(const uint8_t* data, uint32_t data_size) override {
-    TRACK_ENTRY(data, data_size);
-    auto request = m_file_io.writeRequest();
-    request.setData(kj::arrayPtr(data, data_size));
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "write request failed", exception);
-    });
-    TRACK_EXIT();
-  }
-
-  void Close() override {
-    TRACK_ENTRY();
-    auto request = m_file_io.closeRequest();
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "close request failed", exception);
-    });
-    TRACK_EXIT();
-  }
-
-  FileIOWrapper(FileIOProxy::Client&& io) : m_file_io(io) {}
-
-  ~FileIOWrapper() noexcept {
-    KJ_ASSERT(0);
-  }
-};
-
 class FileIOClientProxyImpl final: public FileIOClientProxy::Server {
 
   cdm::FileIOClient* m_client;
@@ -544,8 +493,65 @@ public:
   FileIOClientProxyImpl(cdm::FileIOClient* client) : m_client(client) {}
 };
 
+class FileIOWrapper: public cdm::FileIO {
+
+  uint32_t           m_file_id;
+  HostProxy::Client* m_host;
+  cdm::FileIOClient* m_file_io_client;
+
+public:
+
+  void Open(const char* file_name, uint32_t file_name_size) override {
+    TRACK_ENTRY(file_name, file_name_size);
+    auto request = m_host->openFileRequest();
+    request.setFileId(m_file_id);
+    request.setFileName(kj::StringPtr(file_name, file_name_size));
+    request.setClient(kj::heap<FileIOClientProxyImpl>(m_file_io_client));
+    request.send().detach([](kj::Exception&& exception) {
+      KJ_LOG(FATAL, "openFile request failed", exception);
+    });
+    TRACK_EXIT();
+  }
+
+  void Read() override {
+    TRACK_ENTRY();
+    auto request = m_host->readFileRequest();
+    request.setFileId(m_file_id);
+    request.send().detach([](kj::Exception&& exception) {
+      KJ_LOG(FATAL, "readFile request failed", exception);
+    });
+    TRACK_EXIT();
+  }
+
+  void Write(const uint8_t* data, uint32_t data_size) override {
+    TRACK_ENTRY(data, data_size);
+    auto request = m_host->writeFileRequest();
+    request.setFileId(m_file_id);
+    request.setData(kj::arrayPtr(data, data_size));
+    request.send().detach([](kj::Exception&& exception) {
+      KJ_LOG(FATAL, "writeFile request failed", exception);
+    });
+    TRACK_EXIT();
+  }
+
+  void Close() override {
+    TRACK_ENTRY();
+    auto request = m_host->closeFileRequest();
+    request.setFileId(m_file_id);
+    request.send().detach([](kj::Exception&& exception) {
+      KJ_LOG(FATAL, "closeFile request failed", exception);
+    });
+    delete this;
+    TRACK_EXIT();
+  }
+
+  FileIOWrapper(uint32_t file_id, HostProxy::Client* host, cdm::FileIOClient* client) :
+    m_file_id(file_id), m_host(host), m_file_io_client(client) {}
+};
+
 class HostWrapper: public cdm::Host_11 {
 
+  uint32_t          m_file_counter = 0;
   HostProxy::Client m_host;
 
 public:
@@ -698,12 +704,11 @@ public:
     KJ_UNIMPLEMENTED("OnDeferredInitializationDone");
   }
 
+  //TODO: return null if persistence is not allowed
   cdm::FileIO* CreateFileIO(cdm::FileIOClient* client) override {
     TRACK_ENTRY(client);
-    auto request = m_host.createFileIORequest();
-    request.setClient(kj::heap<FileIOClientProxyImpl>(client));
-    auto response = request.send().wait(*host_ctx.scope);
-    auto file_io  = response.hasFileIO() ? new FileIOWrapper(response.getFileIO()) : nullptr;
+    m_file_counter++;
+    auto file_io = new FileIOWrapper(m_file_counter, &m_host, client);
     TRACK_EXIT(file_io);
     return file_io;
   }

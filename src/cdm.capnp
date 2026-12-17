@@ -74,13 +74,6 @@ interface CdmProxy {
   onStorageId                     @ 18 (version: UInt32, storageId: Data);
 }
 
-interface FileIOProxy {
-  open  @0 (fileName: Text);
-  read  @1 ();
-  write @2 (data: Data);
-  close @3 ();
-}
-
 interface FileIOClientProxy {
   onOpenComplete  @0 (status: UInt32);
   onReadComplete  @1 (status: UInt32, data: Data);
@@ -102,7 +95,11 @@ interface HostProxy {
   enableOutputProtection       @ 11 (); # TODO
   queryOutputProtectionStatus  @ 12 ();
   onDeferredInitializationDone @ 13 (); # TODO
-  createFileIO                 @ 14 (client: FileIOClientProxy) -> (fileIO: FileIOProxy);
+  createFileIO                 @ 14 (); # no longer used
   requestStorageId             @ 15 (version: UInt32);
   reportMetrics                @ 16 (metricName: UInt32, value: UInt64);
+  openFile                     @ 17 (fileId: UInt32, fileName: Text, client: FileIOClientProxy);
+  readFile                     @ 18 (fileId: UInt32);
+  writeFile                    @ 19 (fileId: UInt32, data: Data);
+  closeFile                    @ 20 (fileId: UInt32);
 }

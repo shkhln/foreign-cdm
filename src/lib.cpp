@@ -10,6 +10,7 @@
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <kj/main.h>
+#include <kj/map.h>
 #include <capnp/rpc-twoparty.h>
 #include <cdm/content_decryption_module.h>
 #include "cdm.capnp.h"
@@ -306,45 +307,6 @@ public:
   }
 };
 
-class FileIOProxyImpl final: public FileIOProxy::Server {
-
-  cdm::FileIO* m_file_io;
-
-public:
-
-  kj::Promise<void> open(OpenContext context) override {
-    TRACK_ENTRY();
-    auto file_name = context.getParams().getFileName();
-    m_file_io->Open(file_name.begin(), file_name.size());
-    TRACK_EXIT();
-    return kj::READY_NOW;
-  }
-
-  kj::Promise<void> read(ReadContext context) override {
-    TRACK_ENTRY();
-    m_file_io->Read();
-    TRACK_EXIT();
-    return kj::READY_NOW;
-  }
-
-  kj::Promise<void> write(WriteContext context) override {
-    TRACK_ENTRY();
-    auto data = context.getParams().getData();
-    m_file_io->Write(data.begin(), data.size());
-    TRACK_EXIT();
-    return kj::READY_NOW;
-  }
-
-  kj::Promise<void> close(CloseContext context) override {
-    TRACK_ENTRY();
-    m_file_io->Close();
-    TRACK_EXIT();
-    return kj::READY_NOW;
-  }
-
-  FileIOProxyImpl(cdm::FileIO* io) : m_file_io(io) {}
-};
-
 class FileIOClientWrapper: public cdm::FileIOClient {
 
   FileIOClientProxy::Client m_client;
@@ -378,14 +340,13 @@ public:
 
   FileIOClientWrapper(FileIOClientProxy::Client&& client) : m_client(client) {}
 
-  ~FileIOClientWrapper() noexcept {
-    KJ_ASSERT(0);
-  }
+  ~FileIOClientWrapper() noexcept override = default;
 };
 
 class HostProxyImpl final: public HostProxy::Server {
 
   cdm::Host_11* m_host;
+  kj::HashMap<uint32_t, kj::Tuple<cdm::FileIO*, FileIOClientWrapper*>> m_files;
 
 public:
 
@@ -497,17 +458,7 @@ public:
     return kj::READY_NOW;
   }
 
-  //TODO: who is supposed to dispose of the FileIO object?
-  kj::Promise<void> createFileIO(CreateFileIOContext context) override {
-    TRACK_ENTRY(context.getParams());
-    auto file_io_client = context.getParams().getClient();
-    auto file_io = m_host->CreateFileIO(new FileIOClientWrapper(kj::mv(file_io_client)));
-    if (file_io != nullptr) {
-      context.getResults().setFileIO(kj::heap<FileIOProxyImpl>(file_io));
-    }
-    TRACK_EXIT();
-    return kj::READY_NOW;
-  }
+  // kj::Promise<void> createFileIO(CreateFileIOContext context) override
 
   kj::Promise<void> requestStorageId(RequestStorageIdContext context) override {
     TRACK_ENTRY(context.getParams());
@@ -522,6 +473,78 @@ public:
     auto metric_name = static_cast<cdm::MetricName>(context.getParams().getMetricName());
     auto value       = context.getParams().getValue();
     m_host->ReportMetrics(metric_name, value);
+    TRACK_EXIT();
+    return kj::READY_NOW;
+  }
+
+  kj::Promise<void> openFile(OpenFileContext context) override {
+    TRACK_ENTRY(context.getParams());
+
+    auto file_id        = context.getParams().getFileId();
+    auto file_name      = context.getParams().getFileName();
+    auto file_io_client = context.getParams().getClient();
+
+    auto wrapper = new FileIOClientWrapper(kj::mv(file_io_client));
+    auto file_io = m_host->CreateFileIO(wrapper);
+    if (file_io != nullptr) {
+      m_files.insert(file_id, kj::tuple(file_io, wrapper));
+      file_io->Open(file_name.begin(), file_name.size());
+    } else {
+      KJ_LOG(ERROR, "CreateFileIO failed", file_id, file_name);
+    }
+
+    TRACK_EXIT();
+    return kj::READY_NOW;
+  }
+
+  kj::Promise<void> readFile(ReadFileContext context) override {
+    TRACK_ENTRY(context.getParams());
+
+    auto file_id = context.getParams().getFileId();
+
+    KJ_IF_MAYBE(value, m_files.find(file_id)) {
+      auto file_io = kj::get<0>(*value);
+      file_io->Read();
+    } else {
+      KJ_LOG(ERROR, "Unknown file id", file_id);
+    }
+
+    TRACK_EXIT();
+    return kj::READY_NOW;
+  }
+
+  kj::Promise<void> writeFile(WriteFileContext context) override {
+    TRACK_ENTRY(context.getParams());
+
+    auto file_id = context.getParams().getFileId();
+    auto data    = context.getParams().getData();
+
+    KJ_IF_MAYBE(value, m_files.find(file_id)) {
+      auto file_io = kj::get<0>(*value);
+      file_io->Write(data.begin(), data.size());
+    } else {
+      KJ_LOG(ERROR, "Unknown file id", file_id);
+    }
+
+    TRACK_EXIT();
+    return kj::READY_NOW;
+  }
+
+  kj::Promise<void> closeFile(CloseFileContext context) override {
+    TRACK_ENTRY();
+
+    auto file_id = context.getParams().getFileId();
+
+    KJ_IF_MAYBE(value, m_files.find(file_id)) {
+      KJ_ASSERT(m_files.erase(file_id));
+      auto file_io = kj::get<0>(*value);
+      file_io->Close();
+      auto wrapper = kj::get<1>(*value);
+      delete wrapper;
+    } else {
+      KJ_LOG(ERROR, "Unknown file id", file_id);
+    }
+
     TRACK_EXIT();
     return kj::READY_NOW;
   }
