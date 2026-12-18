@@ -458,8 +458,6 @@ public:
     return kj::READY_NOW;
   }
 
-  // kj::Promise<void> createFileIO(CreateFileIOContext context) override
-
   kj::Promise<void> requestStorageId(RequestStorageIdContext context) override {
     TRACK_ENTRY(context.getParams());
     auto version = context.getParams().getVersion();
@@ -506,7 +504,7 @@ public:
       auto file_io = kj::get<0>(*value);
       file_io->Read();
     } else {
-      KJ_LOG(ERROR, "Unknown file id", file_id);
+      KJ_LOG(ERROR, "unknown file id", file_id);
     }
 
     TRACK_EXIT();
@@ -523,7 +521,7 @@ public:
       auto file_io = kj::get<0>(*value);
       file_io->Write(data.begin(), data.size());
     } else {
-      KJ_LOG(ERROR, "Unknown file id", file_id);
+      KJ_LOG(ERROR, "unknown file id", file_id);
     }
 
     TRACK_EXIT();
@@ -531,7 +529,7 @@ public:
   }
 
   kj::Promise<void> closeFile(CloseFileContext context) override {
-    TRACK_ENTRY();
+    TRACK_ENTRY(context.getParams());
 
     auto file_id = context.getParams().getFileId();
 
@@ -542,7 +540,7 @@ public:
       auto wrapper = kj::get<1>(*value);
       delete wrapper;
     } else {
-      KJ_LOG(ERROR, "Unknown file id", file_id);
+      KJ_LOG(ERROR, "unknown file id", file_id);
     }
 
     TRACK_EXIT();
@@ -550,6 +548,17 @@ public:
   }
 
   HostProxyImpl(cdm::Host_11* host) : m_host(host) {}
+
+  ~HostProxyImpl() noexcept {
+    for (auto& entry : m_files) {
+      auto file_id = entry.key;
+      KJ_LOG(ERROR, "found unclosed FileIO on CDM host shutdown", file_id);
+      auto file_io = kj::get<0>(entry.value);
+      file_io->Close();
+      auto wrapper = kj::get<1>(entry.value);
+      delete wrapper;
+    }
+  };
 };
 
 __attribute__((constructor))
