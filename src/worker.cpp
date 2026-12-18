@@ -562,7 +562,9 @@ public:
     request.setPromiseId(promise_id);
     request.setException(exception);
     request.setSystemCode(system_code);
-    request.setErrorMessage(kj::StringPtr(error_message, error_message_size));
+    if (error_message != nullptr) {
+      request.setErrorMessage(kj::StringPtr(error_message, error_message_size));
+    }
     request.send().detach([](kj::Exception&& exception) {
       KJ_LOG(FATAL, "onRejectPromise request failed", exception);
     });
