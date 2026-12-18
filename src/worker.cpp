@@ -443,7 +443,7 @@ public:
     request.setFileName(kj::StringPtr(file_name, file_name_size));
     request.setClient(kj::heap<FileIOClientProxyImpl>(m_file_io_client));
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "openFile request failed", exception);
+      KJ_LOG(ERROR, "openFile request failed", exception);
     });
     TRACK_EXIT();
   }
@@ -453,7 +453,7 @@ public:
     auto request = m_host->readFileRequest();
     request.setFileId(m_file_id);
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "readFile request failed", exception);
+      KJ_LOG(ERROR, "readFile request failed", exception);
     });
     TRACK_EXIT();
   }
@@ -464,7 +464,7 @@ public:
     request.setFileId(m_file_id);
     request.setData(kj::arrayPtr(data, data_size));
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "writeFile request failed", exception);
+      KJ_LOG(ERROR, "writeFile request failed", exception);
     });
     TRACK_EXIT();
   }
@@ -474,7 +474,7 @@ public:
     auto request = m_host->closeFileRequest();
     request.setFileId(m_file_id);
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "closeFile request failed", exception);
+      KJ_LOG(ERROR, "closeFile request failed", exception);
     });
     delete this;
     TRACK_EXIT();
@@ -502,7 +502,7 @@ public:
     request.setDelayMs(delay_ms);
     request.setContext(reinterpret_cast<uint64_t>(context));
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "setTimer request failed", exception);
+      KJ_LOG(ERROR, "setTimer request failed", exception);
     });
     TRACK_EXIT();
   }
@@ -519,7 +519,7 @@ public:
     auto request = m_host.onInitializedRequest();
     request.setSuccess(success);
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "onInitialized request failed", exception);
+      KJ_LOG(ERROR, "onInitialized request failed", exception);
     });
     TRACK_EXIT();
   }
@@ -530,7 +530,7 @@ public:
     request.setPromiseId(promise_id);
     request.setKeyStatus(key_status);
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "onResolveKeyStatusPromise request failed", exception);
+      KJ_LOG(ERROR, "onResolveKeyStatusPromise request failed", exception);
     });
     TRACK_EXIT();
   }
@@ -541,7 +541,7 @@ public:
     request.setPromiseId(promise_id);
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "onResolveNewSessionPromise request failed", exception);
+      KJ_LOG(ERROR, "onResolveNewSessionPromise request failed", exception);
     });
     TRACK_EXIT();
   }
@@ -551,7 +551,7 @@ public:
     auto request = m_host.onResolvePromiseRequest();
     request.setPromiseId(promise_id);
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "onResolvePromise request failed", exception);
+      KJ_LOG(ERROR, "onResolvePromise request failed", exception);
     });
     TRACK_EXIT();
   }
@@ -566,7 +566,7 @@ public:
       request.setErrorMessage(kj::StringPtr(error_message, error_message_size));
     }
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "onRejectPromise request failed", exception);
+      KJ_LOG(ERROR, "onRejectPromise request failed", exception);
     });
     TRACK_EXIT();
   }
@@ -578,7 +578,7 @@ public:
     request.setMessageType(message_type);
     request.setMessage(kj::StringPtr(message, message_size));
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "onSessionMessage request failed", exception);
+      KJ_LOG(ERROR, "onSessionMessage request failed", exception);
     });
     TRACK_EXIT();
   }
@@ -595,7 +595,7 @@ public:
       keys_info_builder[i].setSystemCode(keys_info[i].system_code);
     }
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "onSessionKeysChange request failed", exception);
+      KJ_LOG(ERROR, "onSessionKeysChange request failed", exception);
     });
     TRACK_EXIT();
   }
@@ -606,7 +606,7 @@ public:
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
     request.setNewExpiryTime(new_expiry_time);
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "onExpirationChange request failed", exception);
+      KJ_LOG(ERROR, "onExpirationChange request failed", exception);
     });
     TRACK_EXIT();
   }
@@ -616,7 +616,7 @@ public:
     auto request = m_host.onSessionClosedRequest();
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "onSessionClosed request failed", exception);
+      KJ_LOG(ERROR, "onSessionClosed request failed", exception);
     });
     TRACK_EXIT();
   }
@@ -633,7 +633,7 @@ public:
     TRACK_ENTRY();
     auto request = m_host.queryOutputProtectionStatusRequest();
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "queryOutputProtectionStatus request failed", exception);
+      KJ_LOG(ERROR, "queryOutputProtectionStatus request failed", exception);
     });
     TRACK_EXIT();
   }
@@ -656,7 +656,7 @@ public:
     auto request = m_host.requestStorageIdRequest();
     request.setVersion(version);
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "requestStorageId request failed", exception);
+      KJ_LOG(ERROR, "requestStorageId request failed", exception);
     });
     TRACK_EXIT();
   }
@@ -667,7 +667,7 @@ public:
     request.setMetricName(metric_name);
     request.setValue(value);
     request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "reportMetrics request failed", exception);
+      KJ_LOG(ERROR, "reportMetrics request failed", exception);
     });
     TRACK_EXIT();
   }

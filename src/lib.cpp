@@ -53,7 +53,7 @@ static void wait_or_detach(kj::Promise<void>&& promise) {
     waiting = false;
   } else {
     promise.detach([](kj::Exception&& exception) {
-      KJ_LOG(FATAL, "request failed", exception);
+      KJ_LOG(ERROR, "request failed", exception);
     });
   }
 }
