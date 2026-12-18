@@ -45,16 +45,23 @@ static uint32_t write_input_buffer(const cdm::InputBuffer_2& source, XAlloc& all
 
 static thread_local kj::AsyncIoContext io = kj::setupAsyncIo();
 
-static void wait_or_detach(kj::Promise<void>&& promise) {
+static thread_local kj::TaskSet tasks([]() -> kj::TaskSet::ErrorHandler& {
+  class ErrorHandlerImpl: public kj::TaskSet::ErrorHandler {
+  public:
+    void taskFailed(kj::Exception&& exception) override {
+      KJ_LOG(ERROR, "request failed", exception);
+    }
+  };
+  static ErrorHandlerImpl errorHandler;
+  return errorHandler;
+}());
+
+static void wait_if_necessary() {
   static thread_local bool waiting = false;
   if (!waiting) {
     waiting = true;
-    promise.wait(io.waitScope);
+    tasks.onEmpty().wait(io.waitScope);
     waiting = false;
-  } else {
-    promise.detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "request failed", exception);
-    });
   }
 }
 
@@ -76,7 +83,8 @@ public:
     request.setAllowDistinctiveIdentifier(allow_distinctive_identifier);
     request.setAllowPersistentState(allow_persistent_state);
     request.setUseHwSecureCodecs(use_hw_secure_codecs);
-    request.send().wait(io.waitScope);
+    tasks.add(request.send().ignoreResult());
+    wait_if_necessary();
     TRACK_EXIT();
   }
 
@@ -85,7 +93,8 @@ public:
     auto request = m_cdm.getStatusForPolicyRequest();
     request.setPromiseId(promise_id);
     request.getPolicy().setMinHdcpVersion(policy.min_hdcp_version);
-    request.send().wait(io.waitScope);
+    tasks.add(request.send().ignoreResult());
+    wait_if_necessary();
     TRACK_EXIT();
   }
 
@@ -94,7 +103,8 @@ public:
     auto request = m_cdm.setServerCertificateRequest();
     request.setPromiseId(promise_id);
     request.setServerCertificateData(kj::arrayPtr(server_certificate_data, server_certificate_data_size));
-    request.send().wait(io.waitScope);
+    tasks.add(request.send().ignoreResult());
+    wait_if_necessary();
     TRACK_EXIT();
   }
 
@@ -106,7 +116,8 @@ public:
     request.setSessionType(session_type);
     request.setInitDataType(init_data_type);
     request.setInitData(kj::arrayPtr(init_data, init_data_size));
-    request.send().wait(io.waitScope);
+    tasks.add(request.send().ignoreResult());
+    wait_if_necessary();
     TRACK_EXIT();
   }
 
@@ -120,7 +131,8 @@ public:
     request.setPromiseId(promise_id);
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
     request.setResponse(kj::arrayPtr(response, response_size));
-    request.send().wait(io.waitScope);
+    tasks.add(request.send().ignoreResult());
+    wait_if_necessary();
     TRACK_EXIT();
   }
 
@@ -129,7 +141,8 @@ public:
     auto request = m_cdm.closeSessionRequest();
     request.setPromiseId(promise_id);
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
-    request.send().wait(io.waitScope);
+    tasks.add(request.send().ignoreResult());
+    wait_if_necessary();
     TRACK_EXIT();
   }
 
@@ -141,7 +154,8 @@ public:
     TRACK_ENTRY(context);
     auto request = m_cdm.timerExpiredRequest();
     request.setContext(reinterpret_cast<uint64_t>(context));
-    request.send().wait(io.waitScope);
+    tasks.add(request.send().ignoreResult());
+    wait_if_necessary();
     TRACK_EXIT();
   }
 
@@ -171,6 +185,8 @@ public:
       decrypted_buffer->SetTimestamp(source.getTimestamp());
     }
 
+    wait_if_necessary();
+
     TRACK_EXIT(status);
     return status;
   }
@@ -199,6 +215,8 @@ public:
     auto response = request.send().wait(io.waitScope);
     auto status   = static_cast<cdm::Status>(response.getStatus());
 
+    wait_if_necessary();
+
     TRACK_EXIT(status);
     return status;
   }
@@ -207,7 +225,8 @@ public:
     TRACK_ENTRY(decoder_type);
     auto request = m_cdm.deinitializeDecoderRequest();
     request.setDecoderType(decoder_type);
-    request.send().wait(io.waitScope);
+    tasks.add(request.send().ignoreResult());
+    wait_if_necessary();
     TRACK_EXIT();
   }
 
@@ -215,7 +234,8 @@ public:
     TRACK_ENTRY(decoder_type);
     auto request = m_cdm.resetDecoderRequest();
     request.setDecoderType(decoder_type);
-    request.send().wait(io.waitScope);
+    tasks.add(request.send().ignoreResult());
+    wait_if_necessary();
     TRACK_EXIT();
   }
 
@@ -256,6 +276,8 @@ public:
       video_frame->SetTimestamp(source.getTimestamp());
     }
 
+    wait_if_necessary();
+
     TRACK_EXIT(status);
     return status;
   }
@@ -274,7 +296,8 @@ public:
     request.setResult(result);
     request.setLinkMask(link_mask);
     request.setOutputProtectionMask(output_protection_mask);
-    wait_or_detach(request.send().ignoreResult());
+    tasks.add(request.send().ignoreResult());
+    wait_if_necessary();
     TRACK_EXIT();
   }
 
@@ -283,7 +306,8 @@ public:
     auto request = m_cdm.onStorageIdRequest();
     request.setVersion(version);
     request.setStorageId(kj::arrayPtr(storage_id, storage_id_size));
-    wait_or_detach(request.send().ignoreResult());
+    tasks.add(request.send().ignoreResult());
+    wait_if_necessary();
     TRACK_EXIT();
   }
 
@@ -317,7 +341,8 @@ public:
     TRACK_ENTRY(static_cast<uint32_t>(status));
     auto request = m_client.onOpenCompleteRequest();
     request.setStatus(static_cast<uint32_t>(status));
-    wait_or_detach(request.send().ignoreResult());
+    tasks.add(request.send().ignoreResult());
+    wait_if_necessary();
     TRACK_EXIT();
   }
 
@@ -326,7 +351,8 @@ public:
     auto request = m_client.onReadCompleteRequest();
     request.setStatus(static_cast<uint32_t>(status));
     request.setData(kj::arrayPtr(data, data_size));
-    wait_or_detach(request.send().ignoreResult());
+    tasks.add(request.send().ignoreResult());
+    wait_if_necessary();
     TRACK_EXIT();
   }
 
@@ -334,7 +360,8 @@ public:
     TRACK_ENTRY(static_cast<uint32_t>(status));
     auto request = m_client.onWriteCompleteRequest();
     request.setStatus(static_cast<uint32_t>(status));
-    wait_or_detach(request.send().ignoreResult());
+    tasks.add(request.send().ignoreResult());
+    wait_if_necessary();
     TRACK_EXIT();
   }
 
