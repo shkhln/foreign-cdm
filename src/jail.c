@@ -23,6 +23,10 @@
 
 #include "config.h"
 
+#ifndef PD_NOWAITPID
+#define PD_NOWAITPID 0x4
+#endif
+
 static bool xmount(const char* fstype, const char* from, const char* to, unsigned long long flags) {
 
   assert(((flags & (~0ULL ^ ~0U)) & ~MNT_NOCOVER) == 0);
@@ -235,7 +239,10 @@ int main(int argc, char* argv[]) {
   }
 
   int pid_fd;
-  pid_t pid = pdfork(&pid_fd, 0);
+  pid_t pid = pdfork(&pid_fd, PD_NOWAITPID);
+  if (pid == -1 && errno == EINVAL) {
+    pid = pdfork(&pid_fd, 0);
+  }
   if (pid == -1) {
     err(EXIT_FAILURE, "pdfork");
   }
