@@ -318,6 +318,17 @@ int main(int argc, char* argv[]) {
       }
     }
 
+    // NOTE_EXIT reports the status, but FreeBSD 15.2 also needs the
+    // parent to reap the worker before unmounting the jail root.
+    while (waitpid(pid, NULL, 0) == -1) {
+      if (errno == EINTR) {
+        continue;
+      }
+      if (errno != ECHILD) {
+        warn("waitpid");
+      }
+      break;
+    }
     xclose(pid_fd);
     xclose(setup_marker_fd);
 
