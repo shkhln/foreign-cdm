@@ -56,13 +56,22 @@ static thread_local kj::TaskSet tasks([]() -> kj::TaskSet::ErrorHandler& {
   return errorHandler;
 }());
 
-static void wait_if_necessary() {
-  static thread_local bool waiting = false;
-  if (!waiting) {
-    waiting = true;
+static thread_local CdmProxy::Client* cdm_client = nullptr;
+static thread_local bool waiting = false;
+
+static void wait_for_tasks() {
+
+  KJ_ASSERT(cdm_client != nullptr);
+  KJ_ASSERT(!waiting);
+
+  waiting = true;
+
+  do {
     tasks.onEmpty().wait(io.waitScope);
-    waiting = false;
-  }
+    cdm_client->syncRequest().send().wait(io.waitScope);
+  } while (!tasks.isEmpty());
+
+  waiting = false;
 }
 
 class CdmWrapper: public cdm::ContentDecryptionModule_11 {
@@ -79,45 +88,59 @@ public:
 
   void Initialize(bool allow_distinctive_identifier, bool allow_persistent_state, bool use_hw_secure_codecs) override {
     TRACK_ENTRY(allow_distinctive_identifier, allow_persistent_state, use_hw_secure_codecs);
+
+    cdm_client = &m_cdm;
+
     auto request = m_cdm.initializeRequest();
     request.setAllowDistinctiveIdentifier(allow_distinctive_identifier);
     request.setAllowPersistentState(allow_persistent_state);
     request.setUseHwSecureCodecs(use_hw_secure_codecs);
     tasks.add(request.send().ignoreResult());
-    wait_if_necessary();
+
+    wait_for_tasks();
+
     TRACK_EXIT();
   }
 
   void GetStatusForPolicy(uint32_t promise_id, const cdm::Policy& policy) override {
     TRACK_ENTRY(promise_id, policy.min_hdcp_version);
+
     auto request = m_cdm.getStatusForPolicyRequest();
     request.setPromiseId(promise_id);
     request.getPolicy().setMinHdcpVersion(policy.min_hdcp_version);
     tasks.add(request.send().ignoreResult());
-    wait_if_necessary();
+
+    wait_for_tasks();
+
     TRACK_EXIT();
   }
 
   void SetServerCertificate(uint32_t promise_id, const uint8_t* server_certificate_data, uint32_t server_certificate_data_size) override {
     TRACK_ENTRY(promise_id, server_certificate_data, server_certificate_data_size);
+
     auto request = m_cdm.setServerCertificateRequest();
     request.setPromiseId(promise_id);
     request.setServerCertificateData(kj::arrayPtr(server_certificate_data, server_certificate_data_size));
     tasks.add(request.send().ignoreResult());
-    wait_if_necessary();
+
+    wait_for_tasks();
+
     TRACK_EXIT();
   }
 
   void CreateSessionAndGenerateRequest(
     uint32_t promise_id, cdm::SessionType session_type, cdm::InitDataType init_data_type, const uint8_t* init_data, uint32_t init_data_size) override {
     TRACK_ENTRY(promise_id, session_type, init_data_type, init_data, init_data_size);
+
     auto request = m_cdm.createSessionAndGenerateRequestRequest();
     request.setPromiseId(promise_id);
     request.setSessionType(session_type);
     request.setInitDataType(init_data_type);
     request.setInitData(kj::arrayPtr(init_data, init_data_size));
     tasks.add(request.send().ignoreResult());
-    wait_if_necessary();
+
+    wait_for_tasks();
+
     TRACK_EXIT();
   }
 
@@ -127,22 +150,28 @@ public:
 
   void UpdateSession(uint32_t promise_id, const char* session_id, uint32_t session_id_size, const uint8_t* response, uint32_t response_size) override {
     TRACK_ENTRY(promise_id, session_id, session_id_size, response, response_size);
+
     auto request = m_cdm.updateSessionRequest();
     request.setPromiseId(promise_id);
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
     request.setResponse(kj::arrayPtr(response, response_size));
     tasks.add(request.send().ignoreResult());
-    wait_if_necessary();
+
+    wait_for_tasks();
+
     TRACK_EXIT();
   }
 
   void CloseSession(uint32_t promise_id, const char* session_id, uint32_t session_id_size) override {
     TRACK_ENTRY(promise_id, session_id, session_id_size);
+
     auto request = m_cdm.closeSessionRequest();
     request.setPromiseId(promise_id);
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
     tasks.add(request.send().ignoreResult());
-    wait_if_necessary();
+
+    wait_for_tasks();
+
     TRACK_EXIT();
   }
 
@@ -152,10 +181,13 @@ public:
 
   void TimerExpired(void* context) override {
     TRACK_ENTRY(context);
+
     auto request = m_cdm.timerExpiredRequest();
     request.setContext(reinterpret_cast<uint64_t>(context));
     tasks.add(request.send().ignoreResult());
-    wait_if_necessary();
+
+    wait_for_tasks();
+
     TRACK_EXIT();
   }
 
@@ -185,7 +217,8 @@ public:
       decrypted_buffer->SetTimestamp(source.getTimestamp());
     }
 
-    wait_if_necessary();
+    // no callbacks expected
+    KJ_ASSERT(tasks.isEmpty());
 
     TRACK_EXIT(status);
     return status;
@@ -215,7 +248,8 @@ public:
     auto response = request.send().wait(io.waitScope);
     auto status   = static_cast<cdm::Status>(response.getStatus());
 
-    wait_if_necessary();
+    // no callbacks expected
+    KJ_ASSERT(tasks.isEmpty());
 
     TRACK_EXIT(status);
     return status;
@@ -223,19 +257,27 @@ public:
 
   void DeinitializeDecoder(cdm::StreamType decoder_type) override {
     TRACK_ENTRY(decoder_type);
+
     auto request = m_cdm.deinitializeDecoderRequest();
     request.setDecoderType(decoder_type);
-    tasks.add(request.send().ignoreResult());
-    wait_if_necessary();
+    request.send().wait(io.waitScope);
+
+    // no callbacks expected
+    KJ_ASSERT(tasks.isEmpty());
+
     TRACK_EXIT();
   }
 
   void ResetDecoder(cdm::StreamType decoder_type) override {
     TRACK_ENTRY(decoder_type);
+
     auto request = m_cdm.resetDecoderRequest();
     request.setDecoderType(decoder_type);
     tasks.add(request.send().ignoreResult());
-    wait_if_necessary();
+
+    // CDM calls Host::ReportMetrics in response
+    wait_for_tasks();
+
     TRACK_EXIT();
   }
 
@@ -276,7 +318,8 @@ public:
       video_frame->SetTimestamp(source.getTimestamp());
     }
 
-    wait_if_necessary();
+    // no callbacks expected
+    KJ_ASSERT(tasks.isEmpty());
 
     TRACK_EXIT(status);
     return status;
@@ -292,22 +335,34 @@ public:
 
   void OnQueryOutputProtectionStatus(cdm::QueryResult result, uint32_t link_mask, uint32_t output_protection_mask) override {
     TRACK_ENTRY(result, link_mask, output_protection_mask);
+
     auto request = m_cdm.onQueryOutputProtectionStatusRequest();
     request.setResult(result);
     request.setLinkMask(link_mask);
     request.setOutputProtectionMask(output_protection_mask);
     tasks.add(request.send().ignoreResult());
-    wait_if_necessary();
+
+    // this method doesn't seem to be a callback, but it might
+    if (!waiting) {
+      wait_for_tasks();
+    }
+
     TRACK_EXIT();
   }
 
   void OnStorageId(uint32_t version, const uint8_t* storage_id, uint32_t storage_id_size) override {
     TRACK_ENTRY(version, storage_id, storage_id_size);
+
     auto request = m_cdm.onStorageIdRequest();
     request.setVersion(version);
     request.setStorageId(kj::arrayPtr(storage_id, storage_id_size));
     tasks.add(request.send().ignoreResult());
-    wait_if_necessary();
+
+    // this method might be called directly or as a callback
+    if (!waiting) {
+      wait_for_tasks();
+    }
+
     TRACK_EXIT();
   }
 
@@ -339,29 +394,41 @@ public:
 
   void OnOpenComplete(cdm::FileIOClient::Status status) override {
     TRACK_ENTRY(static_cast<uint32_t>(status));
+
     auto request = m_client.onOpenCompleteRequest();
     request.setStatus(static_cast<uint32_t>(status));
     tasks.add(request.send().ignoreResult());
-    wait_if_necessary();
+
+    // this is actually not a callback
+    wait_for_tasks();
+
     TRACK_EXIT();
   }
 
   void OnReadComplete(cdm::FileIOClient::Status status, const uint8_t* data, uint32_t data_size) override {
     TRACK_ENTRY(static_cast<uint32_t>(status), data, data_size);
+
     auto request = m_client.onReadCompleteRequest();
     request.setStatus(static_cast<uint32_t>(status));
     request.setData(kj::arrayPtr(data, data_size));
     tasks.add(request.send().ignoreResult());
-    wait_if_necessary();
+
+    // this is actually not a callback
+    wait_for_tasks();
+
     TRACK_EXIT();
   }
 
   void OnWriteComplete(cdm::FileIOClient::Status status) override {
     TRACK_ENTRY(static_cast<uint32_t>(status));
+
     auto request = m_client.onWriteCompleteRequest();
     request.setStatus(static_cast<uint32_t>(status));
     tasks.add(request.send().ignoreResult());
-    wait_if_necessary();
+
+    // this is actually not a callback
+    wait_for_tasks();
+
     TRACK_EXIT();
   }
 

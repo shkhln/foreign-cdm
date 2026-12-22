@@ -72,6 +72,7 @@ interface CdmProxy {
   onPlatformChallengeResponse     @ 16 (); # TODO
   onQueryOutputProtectionStatus   @ 17 (result: UInt32, linkMask: UInt32, outputProtectionMask: UInt32);
   onStorageId                     @ 18 (version: UInt32, storageId: Data);
+  sync                            @ 19 (); # that's the part where we wait for callbacks to finish
 }
 
 interface FileIOClientProxy {

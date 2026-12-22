@@ -179,6 +179,17 @@ static cdm::InputBuffer_2* get_input_buffer_and_fix_pointers(uint8_t* shared_mem
 
 static thread_local XAlloc* current_arena = nullptr;
 
+static thread_local kj::TaskSet tasks([]() -> kj::TaskSet::ErrorHandler& {
+  class ErrorHandlerImpl: public kj::TaskSet::ErrorHandler {
+  public:
+    void taskFailed(kj::Exception&& exception) override {
+      KJ_LOG(ERROR, "request failed", exception);
+    }
+  };
+  static ErrorHandlerImpl errorHandler;
+  return errorHandler;
+}());
+
 class CdmProxyImpl final: public CdmProxy::Server {
 
   cdm::ContentDecryptionModule_11* m_cdm;
@@ -190,6 +201,10 @@ public:
 
   kj::Maybe<int> getFd() override {
     return m_memfd.get();
+  }
+
+  kj::Promise<void> sync(SyncContext context) override {
+    return tasks.onEmpty();
   }
 
   kj::Promise<void> initialize(InitializeContext context) override {
@@ -286,6 +301,9 @@ public:
 
     context.getResults().setStatus(status);
 
+    // no callbacks expected
+    KJ_ASSERT(tasks.isEmpty());
+
     TRACK_EXIT();
     return kj::READY_NOW;
   }
@@ -308,14 +326,22 @@ public:
 
     context.getResults().setStatus(status);
 
+    // no callbacks expected
+    KJ_ASSERT(tasks.isEmpty());
+
     TRACK_EXIT();
     return kj::READY_NOW;
   }
 
   kj::Promise<void> deinitializeDecoder(DeinitializeDecoderContext context) override {
     TRACK_ENTRY(context.getParams());
+
     auto decoder_type = static_cast<cdm::StreamType>(context.getParams().getDecoderType());
     m_cdm->DeinitializeDecoder(decoder_type);
+
+    // no callbacks expected
+    KJ_ASSERT(tasks.isEmpty());
+
     TRACK_EXIT();
     return kj::READY_NOW;
   }
@@ -364,6 +390,9 @@ public:
     }
 
     context.getResults().setStatus(status);
+
+    // no callbacks expected
+    KJ_ASSERT(tasks.isEmpty());
 
     TRACK_EXIT();
     return kj::READY_NOW;
@@ -442,9 +471,7 @@ public:
     request.setFileId(m_file_id);
     request.setFileName(kj::StringPtr(file_name, file_name_size));
     request.setClient(kj::heap<FileIOClientProxyImpl>(m_file_io_client));
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "openFile request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -452,9 +479,7 @@ public:
     TRACK_ENTRY();
     auto request = m_host->readFileRequest();
     request.setFileId(m_file_id);
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "readFile request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -463,9 +488,7 @@ public:
     auto request = m_host->writeFileRequest();
     request.setFileId(m_file_id);
     request.setData(kj::arrayPtr(data, data_size));
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "writeFile request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -473,9 +496,7 @@ public:
     TRACK_ENTRY();
     auto request = m_host->closeFileRequest();
     request.setFileId(m_file_id);
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "closeFile request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     delete this;
     TRACK_EXIT();
   }
@@ -501,9 +522,7 @@ public:
     auto request = m_host.setTimerRequest();
     request.setDelayMs(delay_ms);
     request.setContext(reinterpret_cast<uint64_t>(context));
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "setTimer request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -518,9 +537,7 @@ public:
     TRACK_ENTRY(success);
     auto request = m_host.onInitializedRequest();
     request.setSuccess(success);
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "onInitialized request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -529,9 +546,7 @@ public:
     auto request = m_host.onResolveKeyStatusPromiseRequest();
     request.setPromiseId(promise_id);
     request.setKeyStatus(key_status);
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "onResolveKeyStatusPromise request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -540,9 +555,7 @@ public:
     auto request = m_host.onResolveNewSessionPromiseRequest();
     request.setPromiseId(promise_id);
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "onResolveNewSessionPromise request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -550,9 +563,7 @@ public:
     TRACK_ENTRY(promise_id);
     auto request = m_host.onResolvePromiseRequest();
     request.setPromiseId(promise_id);
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "onResolvePromise request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -565,9 +576,7 @@ public:
     if (error_message != nullptr) {
       request.setErrorMessage(kj::StringPtr(error_message, error_message_size));
     }
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "onRejectPromise request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -577,9 +586,7 @@ public:
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
     request.setMessageType(message_type);
     request.setMessage(kj::StringPtr(message, message_size));
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "onSessionMessage request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -594,9 +601,7 @@ public:
       keys_info_builder[i].setStatus(keys_info[i].status);
       keys_info_builder[i].setSystemCode(keys_info[i].system_code);
     }
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "onSessionKeysChange request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -605,9 +610,7 @@ public:
     auto request = m_host.onExpirationChangeRequest();
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
     request.setNewExpiryTime(new_expiry_time);
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "onExpirationChange request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -615,9 +618,7 @@ public:
     TRACK_ENTRY(session_id, session_id_size);
     auto request = m_host.onSessionClosedRequest();
     request.setSessionId(kj::StringPtr(session_id, session_id_size));
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "onSessionClosed request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -632,9 +633,7 @@ public:
   void QueryOutputProtectionStatus() override {
     TRACK_ENTRY();
     auto request = m_host.queryOutputProtectionStatusRequest();
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "queryOutputProtectionStatus request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -655,9 +654,7 @@ public:
     TRACK_ENTRY(version);
     auto request = m_host.requestStorageIdRequest();
     request.setVersion(version);
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "requestStorageId request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
@@ -666,9 +663,7 @@ public:
     auto request = m_host.reportMetricsRequest();
     request.setMetricName(metric_name);
     request.setValue(value);
-    request.send().detach([](kj::Exception&& exception) {
-      KJ_LOG(ERROR, "reportMetrics request failed", exception);
-    });
+    tasks.add(request.send().ignoreResult());
     TRACK_EXIT();
   }
 
