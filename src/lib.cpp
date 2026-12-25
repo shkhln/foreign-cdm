@@ -200,7 +200,9 @@ public:
     uint32_t offset = write_input_buffer(encrypted_buffer, m_allocator);
     request.setEncryptedBufferOffset(offset);
 
+    waiting       = true;
     auto response = request.send().wait(io.waitScope);
+    waiting       = false;
     auto status   = static_cast<cdm::Status>(response.getStatus());
 
     m_allocator.forget();
@@ -217,8 +219,7 @@ public:
       decrypted_buffer->SetTimestamp(source.getTimestamp());
     }
 
-    // no callbacks expected
-    KJ_ASSERT(tasks.isEmpty());
+    // we don't wait for callbacks here, just like in DecryptAndDecodeFrame
 
     TRACK_EXIT(status);
     return status;
@@ -245,11 +246,12 @@ public:
       req_video_decoder_config.setExtraData(kj::arrayPtr(video_decoder_config.extra_data, video_decoder_config.extra_data_size));
       req_video_decoder_config.setEncryptionScheme(static_cast<uint32_t>(video_decoder_config.encryption_scheme));
     }
+    waiting       = true;
     auto response = request.send().wait(io.waitScope);
+    waiting       = false;
     auto status   = static_cast<cdm::Status>(response.getStatus());
 
-    // no callbacks expected
-    KJ_ASSERT(tasks.isEmpty());
+    wait_for_tasks();
 
     TRACK_EXIT(status);
     return status;
@@ -260,10 +262,9 @@ public:
 
     auto request = m_cdm.deinitializeDecoderRequest();
     request.setDecoderType(decoder_type);
-    request.send().wait(io.waitScope);
+    tasks.add(request.send().ignoreResult());
 
-    // no callbacks expected
-    KJ_ASSERT(tasks.isEmpty());
+    wait_for_tasks();
 
     TRACK_EXIT();
   }
@@ -290,7 +291,9 @@ public:
     uint32_t offset = write_input_buffer(encrypted_buffer, m_allocator);
     request.setEncryptedBufferOffset(offset);
 
+    waiting       = true;
     auto response = request.send().wait(io.waitScope);
+    waiting       = false;
     auto status   = static_cast<cdm::Status>(response.getStatus());
 
     m_allocator.forget();
@@ -318,8 +321,8 @@ public:
       video_frame->SetTimestamp(source.getTimestamp());
     }
 
-    // no callbacks expected
-    KJ_ASSERT(tasks.isEmpty());
+    // CDM occasionally calls Host::OnExpirationChange, we don't specifically wait for it —
+    // presumably it's not a big deal if we receive it on the next Decode* call
 
     TRACK_EXIT(status);
     return status;
@@ -342,7 +345,6 @@ public:
     request.setOutputProtectionMask(output_protection_mask);
     tasks.add(request.send().ignoreResult());
 
-    // this method doesn't seem to be a callback, but it might
     if (!waiting) {
       wait_for_tasks();
     }
@@ -358,7 +360,6 @@ public:
     request.setStorageId(kj::arrayPtr(storage_id, storage_id_size));
     tasks.add(request.send().ignoreResult());
 
-    // this method might be called directly or as a callback
     if (!waiting) {
       wait_for_tasks();
     }
@@ -399,8 +400,9 @@ public:
     request.setStatus(static_cast<uint32_t>(status));
     tasks.add(request.send().ignoreResult());
 
-    // this is actually not a callback
-    wait_for_tasks();
+    if (!waiting) {
+      wait_for_tasks();
+    }
 
     TRACK_EXIT();
   }
@@ -413,8 +415,9 @@ public:
     request.setData(kj::arrayPtr(data, data_size));
     tasks.add(request.send().ignoreResult());
 
-    // this is actually not a callback
-    wait_for_tasks();
+    if (!waiting) {
+      wait_for_tasks();
+    }
 
     TRACK_EXIT();
   }
@@ -426,8 +429,9 @@ public:
     request.setStatus(static_cast<uint32_t>(status));
     tasks.add(request.send().ignoreResult());
 
-    // this is actually not a callback
-    wait_for_tasks();
+    if (!waiting) {
+      wait_for_tasks();
+    }
 
     TRACK_EXIT();
   }

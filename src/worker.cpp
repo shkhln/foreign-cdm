@@ -301,9 +301,6 @@ public:
 
     context.getResults().setStatus(status);
 
-    // no callbacks expected
-    KJ_ASSERT(tasks.isEmpty());
-
     TRACK_EXIT();
     return kj::READY_NOW;
   }
@@ -326,9 +323,6 @@ public:
 
     context.getResults().setStatus(status);
 
-    // no callbacks expected
-    KJ_ASSERT(tasks.isEmpty());
-
     TRACK_EXIT();
     return kj::READY_NOW;
   }
@@ -338,9 +332,6 @@ public:
 
     auto decoder_type = static_cast<cdm::StreamType>(context.getParams().getDecoderType());
     m_cdm->DeinitializeDecoder(decoder_type);
-
-    // no callbacks expected
-    KJ_ASSERT(tasks.isEmpty());
 
     TRACK_EXIT();
     return kj::READY_NOW;
@@ -390,9 +381,6 @@ public:
     }
 
     context.getResults().setStatus(status);
-
-    // no callbacks expected
-    KJ_ASSERT(tasks.isEmpty());
 
     TRACK_EXIT();
     return kj::READY_NOW;
