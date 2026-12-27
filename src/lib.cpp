@@ -193,12 +193,11 @@ public:
 
   cdm::Status Decrypt(const cdm::InputBuffer_2& encrypted_buffer, cdm::DecryptedBlock* decrypted_buffer) override {
     TRACK_ENTRY(&encrypted_buffer, decrypted_buffer);
+
     KJ_ASSERT(decrypted_buffer->DecryptedBuffer() == nullptr);
 
     auto request = m_cdm.decryptRequest();
-
-    uint32_t offset = write_input_buffer(encrypted_buffer, m_allocator);
-    request.setEncryptedBufferOffset(offset);
+    request.setEncryptedBufferOffset(write_input_buffer(encrypted_buffer, m_allocator));
 
     waiting       = true;
     auto response = request.send().wait(io.waitScope);
@@ -211,11 +210,17 @@ public:
 
       auto source = response.getDecryptedBuffer();
 
-      auto buffer = m_host->Allocate(source.getBuffer().getSize());
-      buffer->SetSize(source.getBuffer().getSize());
-      memcpy(buffer->Data(), reinterpret_cast<uint8_t*>(m_decrypted_buffers) + source.getBuffer().getOffset(), source.getBuffer().getSize());
-      decrypted_buffer->SetDecryptedBuffer(buffer);
+      auto offset = source.getBuffer().getOffset();
+      auto size   = source.getBuffer().getSize();
 
+      KJ_ASSERT(offset + size < SHMEM_ARENA_SIZE);
+
+      auto buffer = m_host->Allocate(size);
+      buffer->SetSize(size);
+
+      memcpy(buffer->Data(), reinterpret_cast<uint8_t*>(m_decrypted_buffers) + offset, size);
+
+      decrypted_buffer->SetDecryptedBuffer(buffer);
       decrypted_buffer->SetTimestamp(source.getTimestamp());
     }
 
@@ -284,12 +289,11 @@ public:
 
   cdm::Status DecryptAndDecodeFrame(const cdm::InputBuffer_2& encrypted_buffer, cdm::VideoFrame* video_frame) override {
     TRACK_ENTRY(&encrypted_buffer, video_frame);
+
     KJ_ASSERT(video_frame->FrameBuffer() == nullptr);
 
     auto request = m_cdm.decryptAndDecodeFrameRequest();
-
-    uint32_t offset = write_input_buffer(encrypted_buffer, m_allocator);
-    request.setEncryptedBufferOffset(offset);
+    request.setEncryptedBufferOffset(write_input_buffer(encrypted_buffer, m_allocator));
 
     waiting       = true;
     auto response = request.send().wait(io.waitScope);
@@ -302,12 +306,19 @@ public:
 
       auto source = response.getVideoFrame();
 
+      auto offset = source.getFrameBuffer().getOffset();
+      auto size   = source.getFrameBuffer().getSize();
+
+      KJ_ASSERT(offset + size < SHMEM_ARENA_SIZE);
+
       video_frame->SetFormat(static_cast<cdm::VideoFormat>(source.getFormat()));
       video_frame->SetSize(cdm::Size { .width = source.getSize().getWidth(), .height = source.getSize().getHeight() });
 
-      auto framebuffer = m_host->Allocate(source.getFrameBuffer().getSize());
-      framebuffer->SetSize(source.getFrameBuffer().getSize());
-      memcpy(framebuffer->Data(), reinterpret_cast<uint8_t*>(m_decrypted_buffers) + source.getFrameBuffer().getOffset(), source.getFrameBuffer().getSize());
+      auto framebuffer = m_host->Allocate(size);
+      framebuffer->SetSize(size);
+
+      memcpy(framebuffer->Data(), reinterpret_cast<uint8_t*>(m_decrypted_buffers) + offset, size);
+
       video_frame->SetFrameBuffer(framebuffer);
 
       video_frame->SetPlaneOffset(cdm::kYPlane, source.getKYPlaneOffset());
